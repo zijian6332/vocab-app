@@ -23,10 +23,10 @@ import tempfile
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = "1.4.3"
-BUILD_ID = "learning-patch-20261117"
+VERSION = "1.5.0"
+BUILD_ID = "fsrs-20261130-r2"
 RELEASE_PARENT = os.path.join(ROOT, "vocab-app-releases")
-RELEASE_ROOT = os.path.join(RELEASE_PARENT, "Windows")
+RELEASE_ROOT = os.path.join(RELEASE_PARENT, "Windows-" + VERSION)
 DIST_NAME = "VocabApp-%s-windows-x64" % VERSION
 STAGE_NAME = DIST_NAME
 BUILD = os.path.join(ROOT, ".build")
@@ -68,6 +68,12 @@ USAGE = """背单词 V{version}（Windows x64 便携版）
      如果放在只读目录（例如 Program Files），记录会自动改存到
      %LOCALAPPDATA%\\VocabAppWindows\\。
 
+复习规则
+  刷词：不认识 / 模糊（费劲但想起）/ 认识。
+  四选一：答对认识，选错或主动不知道均不认识。
+  每词独立排期，到期旧词优先；没有固定十级出库。
+  本次更新从零开始，不自动迁移旧学习进度。
+
 清空记录
   先关闭 VocabApp，再双击 ResetRecords.exe。它会先列出将要删除的文件，
   输入 CLEAR 回车才会删除，输入其它任何内容即取消；词库不会被删除。
@@ -88,14 +94,15 @@ USAGE = """背单词 V{version}（Windows x64 便携版）
 NOTICE = """第三方组件与许可提醒（请务必阅读）
 
 本发行包内含以下第三方运行库，它们各自保留原有许可：
-  * Python 3.8.3            PSF License
-  * PyQt5 5.12.3            GNU GPL v3（或 Riverbank 商业许可）
-  * Qt 5.12.10              GNU LGPL v3 / GPL v3（随 PyQt5 分发）
-  * PyInstaller 6.11.1      GPL v2 + bootloader 例外条款
+  * Python 3.12.0           PSF License
+  * PyQt5 5.15.11           GNU GPL v3（或 Riverbank 商业许可）
+  * Qt 5.15.2               GNU LGPL v3 / GPL v3（随 PyQt5 分发）
+  * PyInstaller 6.16.0      GPL v2 + bootloader 例外条款
+  * py-fsrs 6.3.0           MIT License (Open Spaced Repetition)
 
 因为 PyQt5 采用 GPL v3，本程序若对外**公开发布**（不再只是自己在本机使用），
 需要同时满足 GPL v3 的源码提供义务，或取得 Riverbank 的商业许可。
-本仓库当前未声明开源许可；发布前请自行确认。
+本项目自有代码许可见仓库 LICENSE；第三方组件保留各自许可。
 
 词库数据（data/ 下的 JSON）来自公开词表与词典整理，其再分发条件
 尚未逐项核实；公开发布前必须单独确认，不能默认沿用本程序代码的许可。
@@ -139,8 +146,8 @@ def check_environment():
 
 
 def require_fresh_paths():
-    if VERSION != "1.4.3":
-        fail("Windows 发行版本必须为 1.4.3")
+    if VERSION != "1.5.0":
+        fail("Windows 发行版本必须为 1.5.0")
     for path in (DIST, WORK, STAGING_CONFIG):
         if os.path.lexists(path):
             fail("构建路径已存在，拒绝覆盖或删除：" + path)
@@ -245,6 +252,11 @@ def stage_release():
         stream.write(USAGE.format(version=VERSION))
     with open(os.path.join(target, "第三方组件与许可.txt"), "w", encoding="utf-8", newline="\r\n") as stream:
         stream.write(NOTICE)
+        from importlib.metadata import distribution
+        fsrs_dist = distribution("fsrs")
+        for file in fsrs_dist.files:
+            if str(file).replace("\\", "/").endswith("/licenses/LICENSE"):
+                stream.write("\npy-fsrs 完整许可：\n" + fsrs_dist.locate_file(file).read_text(encoding="utf-8"))
     return target
 
 

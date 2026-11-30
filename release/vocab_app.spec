@@ -26,7 +26,7 @@ datas += [(os.path.join(ROOT, "assets", name), "assets") for name in RUNTIME_ASS
 HIDDEN = ["main", "paths", "storage", "books", "level_meanings", "app_icon", "windowing", "catalog"]
 EXCLUDES = [
     "tkinter", "unittest", "pydoc", "doctest", "test", "lib2to3",
-    "numpy", "pandas", "matplotlib", "scipy", "PIL",
+    "fsrs.optimizer", "torch", "numpy", "pandas", "matplotlib", "scipy", "PIL",
     "PyQt5.QtWebEngineWidgets", "PyQt5.QtWebEngineCore", "PyQt5.QtQml",
     "PyQt5.QtQuick", "PyQt5.QtMultimedia", "PyQt5.QtBluetooth", "PyQt5.QtNetwork",
     "PyQt5.QtDesigner", "PyQt5.QtHelp", "PyQt5.QtTest", "PyQt5.QtXmlPatterns",
@@ -56,8 +56,8 @@ reset = Analysis(
     noarchive=False,
 )
 
-gui_pyz = PYZ(gui.pure, gui.zipped_data)
-reset_pyz = PYZ(reset.pure, reset.zipped_data)
+gui_pyz = PYZ(gui.pure)
+reset_pyz = PYZ(reset.pure)
 
 gui_exe = EXE(
     gui_pyz,

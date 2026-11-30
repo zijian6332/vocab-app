@@ -1,0 +1,13 @@
+{
+  "authorization": "User requested fresh start on 2026-11-30; no migration",
+  "profiles": [
+    "D:\\AI WorkSpace\\Codex\\project\\vocab\\vocab-app\\data",
+    "D:\\AI WorkSpace\\Codex\\project\\vocab\\vocab-app-desktop\\userdata",
+    "C:\\Users\\zijian\\AppData\\Local\\VocabAppWindows"
+  ],
+  "deleted": [
+    "D:\\AI WorkSpace\\Codex\\project\\vocab\\vocab-app-desktop\\userdata\\progress.json",
+    "D:\\AI WorkSpace\\Codex\\project\\vocab\\vocab-app-desktop\\userdata\\progress.json.bak"
+  ],
+  "kept": "word assets, window geometry, unrelated files and DSH profiles"
+}

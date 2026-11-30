@@ -6,7 +6,7 @@
 | F1 | 真实库适配、序列化及逐词状态 | python scripts/test_scheduler.py | MUST | 通过 |
 | F2 | 作答契约、日志事务、纠错撤销、队列 | python scripts/test_fsrs_integration.py | MUST | 通过 |
 | F3 | 两种模式、三按钮、键位、状态说明 | python scripts/test_fsrs_ui.py | MUST | 通过 |
-| F4 | Windows 构建、记录清除、本机安装验证 | python release/build_windows.py | MUST | 待运行 |
+| F4 | Windows 构建、记录清除、本机安装验证 | python release/build_windows.py | MUST | 通过 |
 
 ## Run record
 
@@ -19,6 +19,16 @@
 ## Blockers
 
 暂无。
+
+## 最终交付
+
+F4：便携包已构建、通过真实 EXE 两种学习模式作答/保存/退出/重启检查，并替换既有 `vocab-app-desktop` 安装。用户授权清除的 progress.json 与备份共 2 个已删除，随后默认便携资料初始化为 schema 3，逐词状态、复习日志、测评历史均为空。完整命令与证据见 `docs/fsrs-1.5.0-validation.md`。
+
+所有 MUST rung 检查已通过，无模拟调度占位。旧数据迁移按用户要求取消，03 例句联调尚不在本轮。
+
+审查路由：调用指令和项目均未指定其他后端；默认 Codex 原生 fresh reviewer，请求 gpt-6-astra / xhigh，任务 `/root/fsrs_assumption_review`。本机未找到 reviewer_route.py，按文档默认直接调用；返回未含独立的模型身份元数据，不声称跨系列独立性。review_independence=same-family，acceptance_status=provisional。审查反馈的目录曝光路径已修复，改判与下一题的保存边界写入台账；最终原始 JSON 存于 SILENT_ASSUMPTION_SWEEP.json，剩余未声明事项为 0。
+
+本机两次额外环境问题已解决：默认 pip 的 metadata 下载停滞，改由官方 PyPI 下载兼容 wheel 后离线安装并执行 pip check；Python 3.12 对旧上级测试目录写入失败，UI 沙箱改用仓库内 .build/ui-tests，资料指纹保护保留。
 
 F0：`python -B scripts/test_ui_sandbox.py` 47 项检查、0 失败；`python -B scripts/test_storage.py` 60 项通过。沙箱报告位于工作区 `.vocab-ui-tests/sandbox-test-out-kvsjyceq/test_ui_sandbox.txt`。
 

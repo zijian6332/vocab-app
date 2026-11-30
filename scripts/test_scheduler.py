@@ -63,6 +63,16 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(sch.review_items(words, {'a': a, 'b': b}, 0), [])
         self.assertEqual(len(sch.review_items(words, {'a': a, 'b': b}, 86400)), 2)
 
+    def test_review_priority_is_low_retrievability_then_word_order(self):
+        now = sch.utc(1700000000)
+        words = [{'w': c} for c in 'abc']
+        states = {}
+        for key, stability in [('a', 20), ('b', 2), ('c', 2)]:
+            card = Card(state=sch.State.Review, stability=stability, difficulty=5,
+                        last_review=now - timedelta(days=10), due=now - timedelta(days=1))
+            states[key] = dict(sch.new_state(), st='fsrs_active', due=card.due.timestamp(), fsrs_card=card.to_dict())
+        self.assertEqual([item['w']['w'] for item in sch.review_items(words, states, now)], ['b', 'c', 'a'])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -12,7 +12,8 @@ else:
 from ui_test_support import new_app, Sandbox
 from PyQt5.QtCore import Qt
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QMessageBox
+from PyQt5.QtWidgets import QMessageBox, QApplication
+QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
 import main as m
 if os.environ.get('FSRS_NATIVE') and '--native' not in sys.argv:
     sys.argv.append('--native')
@@ -100,9 +101,19 @@ with Sandbox(m, 'fsrs-ui') as sb:
         before = deepcopy(w.progress)
         w.open_catalog(w.book_id)
         check(w.progress['review_log'] == before['review_log'] and w.states == before['states'], 'catalog read only')
+        row = next(row for row in w.catalog.model.entries if row['w'] == key)
+        check(m.entry_meaning(row) == '完成当前卡片后可查看释义', 'catalog cannot expose unanswered core meaning')
+        check(m.entry_meaning(w.queue[w.qi]['w']) != m.entry_meaning(row), 'catalog masking does not modify original card')
+        row_index = next(i for i, item in enumerate(w.catalog.model.rows) if item['w'] == key)
+        for column in (0, 1):
+            tooltip = w.catalog.model.data(w.catalog.model.index(row_index, column), Qt.ToolTipRole)
+            check('完成当前卡片后可查看释义' in tooltip, 'catalog tooltip keeps answer hidden')
         suite.close()
         w = suite.card(data())
         w.act('remember')
+        w.open_catalog(w.book_id)
+        row = next(row for row in w.catalog.model.entries if row['w'] == key)
+        check(m.entry_meaning(row) != '完成当前卡片后可查看释义', 'answered meaning can be browsed')
         saved = sb.read_progress()
         suite.close()
         w = suite.card(restart=True)
@@ -128,5 +139,14 @@ with Sandbox(m, 'fsrs-ui') as sb:
         check(not error.called, 'no unexpected save errors')
         print('Screenshots:', sb.outdir)
         suite.close()
+        for invalid in ({'memory_schema': 999}, {'memory_schema': 2, 'states': {'old': {'lv': 2}}}):
+            sb.write_progress(invalid)
+            before = Path(sb.progress_path).read_bytes()
+            try:
+                sb.new_card()
+                raise AssertionError('unsupported schema should be rejected')
+            except storage.StorageError:
+                pass
+            check(Path(sb.progress_path).read_bytes() == before, 'unsupported schema never overwritten')
     check(not sb.errors, str(sb.errors))
 print('FSRS UI:', checks, 'checks passed; platform=', app.platformName())

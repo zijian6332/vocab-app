@@ -37,7 +37,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
-TEST_ROOT = ROOT.parent / ".vocab-ui-tests"
+TEST_ROOT = ROOT / ".build" / "ui-tests"
 sys.path.insert(0, str(APP))
 import vocabulary_test as vt
 import assessment_history as assessment_history
@@ -265,6 +265,7 @@ def make_subject(record=None, size=2000, mode="settings", history_count=3, cache
         "next_item", "validate_session", "summarize")})
     namespace = dict(copy=copy, random=random.Random(142), math=math, os=os,
                      vt=api, assessment_history=assessment_history, storage=store,
+                     sch=types.SimpleNamespace(SCHEMA=3),
                      time=clock, LETTERS="ABCD", RESUME_TTL=RESUME_TTL, VERSION="1.4.2",
                      PROGRESS_PATH="memory://v142-progress", question_answer=1,
                      pred=types.SimpleNamespace(apply_strategy=no_prediction,

@@ -2313,6 +2313,17 @@ class Card(QWidget):
         self.catalog_src = src
         mode = self.sel_order if src == "books" else stored_order(self.orders, book_id)
         words = self._order_words(self._book_words(book_id), mode, self._seed(book_id))
+        unanswered = set()
+        for record in self.study_records.values():
+            saved_items = [record.get("current"), record.get("held_current")]
+            saved_items.extend(record.get("policy_held", []))
+            for saved in saved_items:
+                if (isinstance(saved, dict) and saved.get("presentation_id")
+                        and saved.get("expected_state_revision") ==
+                        (self.states.get(saved.get("key")) or {}).get("revision", 0)):
+                    unanswered.add(saved.get("key"))
+        words = [dict(word, display_s="完成当前卡片后可查看释义", raw="完成当前卡片后可查看释义", pos=[])
+                 if word["w"] in unanswered else word for word in words]
         self._refresh_known()
         self.catalog.set_palette(self.t)
         self.catalog.set_book(book_id, self._book_path(book_id), words, self.states,
