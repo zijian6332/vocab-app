@@ -37,6 +37,7 @@ from windowing import WindowController
 from catalog import BookCatalog
 from entries import is_phrase, meaning as entry_meaning, pronunciation, memory_info, word_caption
 import level_meanings
+import book_meanings
 import study_options
 import school_knowledge as school
 from app_icon import application_icon, configure_application_icon, set_windows_app_id
@@ -500,6 +501,7 @@ class Card(QWidget):
         self.bank_map.update({x["w"]: x for x in self.phrases})
         self.all_entries = self.bank + self.phrases
         self.level_meanings = level_meanings.load()
+        self.book_meanings = book_meanings.load(DATA)
         self.theta = self.progress.get("theta")
         self.prediction_data = self.progress.get("prediction_state")
         if self.prediction_data is None:
@@ -701,27 +703,41 @@ class Card(QWidget):
             return words or bk.words(gid)      # 系列失效时退回分组并集
         return bk.words(book_id)
 
-    def _book_level(self, book_id):
-        """按词书 / 分组 union / 教材系列伪 ID 的主分类返回学段。"""
+    def _meaning_book(self, book_id):
+        """查找实际词书、并集或教材系列对应的分类信息。"""
         if not book_id:
-            return None
+            return {}
         gid, _series = parse_series_id(book_id)
         if gid:
-            group = bk.GROUPS.get(gid) or {}
-            main = group.get("main")
-        else:
-            try:
-                main = bk.get(book_id).get("main")
-            except (KeyError, TypeError):
-                main = None
-        return level_meanings.stage_for_main(main)
+            return bk.GROUPS.get(gid) or {}
+        try:
+            return bk.get(book_id)
+        except (KeyError, TypeError):
+            return {}
+
+    def _book_level(self, book_id):
+        return level_meanings.stage_for_main(self._meaning_book(book_id).get("main"))
 
     def _book_words(self, book_id):
-        """返回浅拷贝词条并附加学段释义；bank_map/稳定 w/学习状态绝不修改。"""
-        stage = self._book_level(book_id)
-        mapping = self.level_meanings.get(stage, {}) if stage else {}
-        return [level_meanings.decorate(self.bank_map[key], mapping)
-                for key in self._book_word_strs(book_id) if key in self.bank_map]
+        """返回当前词书的学习词条，保留通用测验使用的原始词库。"""
+        book = self._meaning_book(book_id)
+        stage = level_meanings.stage_for_main(book.get("main"))
+        entries = (self.bank_map[key] for key in self._book_word_strs(book_id)
+                   if key in self.bank_map)
+        if stage:
+            mapping = self.level_meanings.get(stage, {})
+            return [level_meanings.decorate(entry, mapping) for entry in entries]
+        profile = self.book_meanings.get(book_meanings.profile_for(book), {})
+        general = self.book_meanings.get("general", {})
+        return [dict(book_meanings.apply(entry, profile, general)) for entry in entries]
+
+    def _general_option_pool(self, key):
+        if key not in self._study_option_pools:
+            entries = {"phrase": self.phrases, "word": self.bank, "all": self.all_entries}[key]
+            general = self.book_meanings.get("general", {})
+            self._study_option_pools[key] = study_options.OptionPool(
+                book_meanings.apply(entry, {}, general) for entry in entries)
+        return self._study_option_pools[key]
 
     def _level_pool_entries(self, stage):
         """该主分类（primary/middleschool）所有唯一成员的已适配词条。"""
@@ -2778,18 +2794,12 @@ class Card(QWidget):
                         word, self._level_option_pool(stage), random)
             else:
                 key = "phrase" if is_phrase(word) else "word"
-                if key not in self._study_option_pools:
-                    self._study_option_pools[key] = study_options.OptionPool(
-                        self.phrases if key == "phrase" else self.bank)
                 try:
                     self.choice_question = study_options.make_options(
-                        word, self._study_option_pools[key], random)
+                        word, self._general_option_pool(key), random)
                 except ValueError:
-                    if "all" not in self._study_option_pools:
-                        self._study_option_pools["all"] = study_options.OptionPool(
-                            self.all_entries)
                     self.choice_question = study_options.make_options(
-                        word, self._study_option_pools["all"], random)
+                        word, self._general_option_pool("all"), random)
             self.choice_locked = False
             self.choice_word.setText(word_caption(word))
             self.choice_ipa.setText(pronunciation(word))

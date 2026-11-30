@@ -6,6 +6,29 @@ CATEGORIES = (("all", "全部"), ("learned", "已学习"),
               ("unlearned", "待学习"))
 POS_RE = re.compile(r"^(?:n|v|vt|vi|adj|adv|prep|conj|pron|det|art|num|aux|int|interj|abbr)\.")
 
+# Only these bank entries use semicolon readings that encode distinct lexical
+# stress/phoneme patterns rather than accent alternatives or shorthand.
+_DISTINCT_IPA_READINGS = frozenset((
+    "alternate", "consummate", "content",
+    "estimate", "export", "extract", "graduate", "insult", "live",
+    "misuse", "object", "present", "project", "record", "rebel",
+    "resume", "submarine", "tear",
+))
+
+# Dictionary-verified counterparts where the bank stores a single modern IPA.
+# Keys include the original reading so another edition's data takes precedence.
+# Source: Cambridge Dictionary, /pronunciation/english/<word>.
+_MISSING_IPA_READINGS = {
+    ("close", "kloʊz"): "kloʊs",
+    ("conduct", "kənˈdʌkt"): "ˈkɑːndʌkt",
+    ("desert", "ˈdezərt"): "dɪˈzɝːt",
+    ("minute", "ˈmɪnɪt"): "maɪˈnuːt",
+    ("produce", "prəˈduːs"): "ˈproʊduːs",
+    ("refuse", "rɪˈfjuːz"): "ˈrefjuːs",
+    ("wind", "wɪnd"): "waɪnd",
+}
+_IPA_SEPARATOR_RE = re.compile(r";|(?<=\S),(?:\s+(?=\S)|(?=-\S))")
+
 
 def word_caption(entry):
     """显示拼写与稳定记忆 key 分离（如显示 I，而学习 key 仍是 i）。"""
@@ -40,6 +63,7 @@ def meaning(entry):
 def pronunciation(entry):
     if is_phrase(entry):
         return ""
+    word = entry.get("w", "").casefold()
     # 仅采用已有且完整的音标；反斜杠是源库转义损坏，不能删掉后
     # 把残缺音节冒充为正确读音。ipa 不可用时再试已有的 ph_raw。
     for field in ("ipa", "ph_raw"):
@@ -51,9 +75,26 @@ def pronunciation(entry):
             continue
         if ipa.casefold() in ("n/a", "not available", "无", "暂无", "暂无音标"):
             continue
-        if not any(char.isalpha() and char not in "ˈˌːˑ" for char in ipa):
+        # Split only explicit separators: semicolons, comma + whitespace after
+        # a reading, or comma + dash shorthand. Unspaced commas also mark stress
+        # and syllable boundaries in older source notation.
+        readings = _IPA_SEPARATOR_RE.split(ipa)
+        readings = [part.strip().strip("/").strip() for part in readings]
+        readings = [part for index, part in enumerate(readings)
+                    if part and (index == 0 or not part.startswith("-"))]
+        if not readings or any(not part or "\\" in part or
+                               not any(char.isalpha() and char not in "ˈˌːˑ"
+                                       for char in part)
+                               for part in readings):
             continue
-        return "/%s/" % ipa
+        if len(readings) > 1 and not (";" in ipa and word in _DISTINCT_IPA_READINGS):
+            readings = readings[:1]
+        alternate = _MISSING_IPA_READINGS.get((word, ipa))
+        if word == "lead" and ipa == "liːd" and "铅" in meaning(entry):
+            alternate = "led"
+        if alternate:
+            readings.append(alternate)
+        return " · ".join("/%s/" % reading for reading in dict.fromkeys(readings))
     return ""
 
 

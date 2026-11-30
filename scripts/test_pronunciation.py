@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import unittest
 from contextlib import ExitStack, redirect_stdout
@@ -77,18 +78,36 @@ class PronunciationTests(unittest.TestCase):
                 self.assertFalse(any(ord(char) < 32 for char in result), word["w"])
                 candidates = [v.strip().strip("/").strip() for v in
                               (word.get("ipa"), word.get("ph_raw")) if isinstance(v, str)]
-                self.assertIn(result, ["/%s/" % v for v in candidates], word["w"])
+                first_readings = [entries._IPA_SEPARATOR_RE.split(v)[0]
+                                  .strip().strip("/").strip() for v in candidates]
+                self.assertTrue(any(candidate and result.startswith("/%s/" % candidate)
+                                    for candidate in first_readings), word["w"])
                 retained += 1
             else:
                 missing += 1
             value = word.get("ipa") or ""
             if value and "\\" in value:
                 damaged += 1
-            elif value and any(c.isalpha() for c in value) and not entries.is_phrase(word):
-                self.assertEqual(result, "/%s/" % value.strip().strip("/").strip(), word["w"])
+            elif value and not entries._IPA_SEPARATOR_RE.search(value) and any(c.isalpha() for c in value) and not entries.is_phrase(word):
+                expected = "/%s/" % value.strip().strip("/").strip()
+                self.assertEqual(result.split(" · ", 1)[0], expected, word["w"])
         # 真实合法ipa不因损坏的ph_raw被丢掉；源库内容逐字保留。
         self.assertEqual(entries.pronunciation(self.by_word["bert"]), "/bɜːt/")
         self.assertEqual(entries.pronunciation(self.by_word["anchorperson"]), "")
+        self.assertEqual(entries.pronunciation(self.by_word["brush"]), "/brʌʃ/")
+        self.assertEqual(entries.pronunciation(self.by_word["choice"]), "/tʃɔɪs/")
+        self.assertEqual(entries.pronunciation(self.by_word["present"]), "/ˈprez(ə)nt/ · /prɪˈzent/")
+        self.assertEqual(entries.pronunciation(self.by_word["record"]), "/ˈrekərd/ · /rɪˈkɔːrd/")
+        self.assertEqual(entries.pronunciation({"w": "test", "ipa": "wɜːd; wɜːd"}), "/wɜːd/")
+        self.assertEqual(entries.pronunciation({"w": "test", "ipa": "wɜːd; wɜːrd"}), "/wɜːd/")
+        self.assertEqual(entries.pronunciation(self.by_word["because"]), "/bɪˈkəz/")
+        self.assertEqual(entries.pronunciation(self.by_word["after-sales"]), "/'ɑ:ftə'seilz/")
+        self.assertEqual(entries.pronunciation(self.by_word["minute"]), "/ˈmɪnɪt/ · /maɪˈnuːt/")
+        self.assertEqual(entries.pronunciation(self.by_word["wind"]), "/wɪnd/ · /waɪnd/")
+        self.assertEqual(entries.pronunciation(self.by_word["lead"]), "/liːd/")
+        self.assertEqual(entries.pronunciation(dict(self.by_word["lead"], s="v.带领；n.铅")),
+                         "/liːd/ · /led/")
+        self.assertEqual(entries.pronunciation({"w": "stress", "ipa": "ˌkɑː,ˈtɑː"}), "/ˌkɑː,ˈtɑː/")
         print("ALL_BANK_READONLY", len(self.bank), "DISPLAYED", retained,
               "HIDDEN", missing, "DAMAGED_IPA", damaged, "BANK_SHA_UNCHANGED", True)
 
@@ -136,6 +155,9 @@ class PronunciationUITests(unittest.TestCase):
 
     def test_valid_real_ipa_is_visible_despite_damaged_raw(self):
         self.check_modes("bert", "/bɜːt/")
+
+    def test_real_multi_reading_is_visible_in_compact_form(self):
+        self.check_modes("present", "/ˈprez(ə)nt/ · /prɪˈzent/")
 
 
 if __name__ == "__main__":

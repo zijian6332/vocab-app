@@ -45,6 +45,7 @@ REQUIRED = (
     os.path.join("_internal", "data", "phrases.json"),
     os.path.join("_internal", "data", "phrase_books.json"),
     os.path.join("_internal", "data", "level_meanings.json"),
+    os.path.join("_internal", "data", "book_meanings.json"),
     os.path.join("_internal", "assets", "vocab-card.ico"),
     os.path.join("_internal", "assets", "vocab-card.svg"),
 )
@@ -128,7 +129,7 @@ def check_environment():
           % (sys.version.split()[0], PYQT_VERSION_STR, QT_VERSION_STR,
              __import__("PyInstaller").__version__))
     for name in ("bank.json", "books.json", "phrases.json", "phrase_books.json",
-                 "level_meanings.json"):
+                 "level_meanings.json", "book_meanings.json"):
         path = os.path.join(ROOT, "data", name)
         if not os.path.isfile(path):
             fail("缺少运行资产：%s" % path)

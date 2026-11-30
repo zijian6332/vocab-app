@@ -16,6 +16,7 @@ RUNTIME_DATA = (
     "phrases.json",
     "phrase_books.json",
     "level_meanings.json",
+    "book_meanings.json",
 )
 RUNTIME_ASSETS = ("vocab-card.svg", "vocab-card.ico")
 
