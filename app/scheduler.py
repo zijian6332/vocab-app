@@ -17,6 +17,8 @@ _TERMINAL = ("retired", "mastered", "known", "suspended", "excluded")
 def utc(now=None):
     if now is None:
         return datetime.now(timezone.utc)
+    if isinstance(now, str):
+        now = datetime.fromisoformat(now)
     if isinstance(now, datetime):
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("作答时间必须带时区")

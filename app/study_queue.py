@@ -10,6 +10,7 @@ pending 将词 key 映射到再次出现时所需的首次新词回答总数；c
 last_retry（词 key 或 None）兼容保留；书末不会绕过 pending 的计数目标。
 """
 import time
+from uuid import uuid4
 
 try:                            # 同时支持 app.study_queue 与直接导入。
     from . import scheduler as sch
@@ -113,7 +114,9 @@ class StudyQueue:
     def _item(self, key, kind):
         idx = self._indices[key]
         return {"kind": kind, "w": self.words[idx],
-                "st": self.states.get(key), "idx": idx}
+                "st": self.states.get(key), "idx": idx,
+                "presentation_id": self.record["current"]["presentation_id"],
+                "expected_state_revision": self.record["current"]["expected_state_revision"]}
 
     def _select(self, key, kind, resume=False, saved=None):
         # A resumed due review may be found by the scheduler before the saved
@@ -143,6 +146,10 @@ class StudyQueue:
                 current.pop("resume", None)
         else:
             current.pop("resume", None)
+        revision = (self.states.get(key) or {}).get("revision", 0)
+        if not current.get("presentation_id") or current.get("expected_state_revision") != revision:
+            current["presentation_id"] = uuid4().hex
+            current["expected_state_revision"] = revision
         self.record["current"] = current
         return self._item(key, kind)
 
@@ -302,18 +309,25 @@ class StudyQueue:
         self.cursor = len(self.words)
         return None
 
-    def answer(self, item, remember: bool, now=None):
+    def answer(self, item, feedback, now=None):
         """回答 next 返回的当前词，写 states，清 current，返回新状态。
 
         拒绝已回答或其它题的 stale item，避免重复计数；使用 states 中最新
         的状态而非 item.st 快照，保留跨书共享更新和所有自定义字段。
         """
-        now = time.time() if now is None else now
+        now = sch._now(now)
+        # Legacy Python callers may still pass bool; production uses structured reviews.
+        if type(feedback) is bool:
+            feedback = "known" if feedback else "unknown"
+        if feedback not in ("known", "fuzzy", "unknown"):
+            raise ValueError("invalid feedback")
         key = item["w"]["w"]
         kind = item["kind"]
         current = self.record.get("current")
         if (key not in self._indices or key in self.excluded or kind not in _KINDS
-                or self._current_key(current) != key or current.get("kind") != kind):
+                or self._current_key(current) != key or current.get("kind") != kind
+                or item.get("presentation_id") != current.get("presentation_id")
+                or item.get("expected_state_revision") != (self.states.get(key) or {}).get("revision", 0)):
             raise ValueError("answer must match the unanswered current item")
 
         resume = bool(isinstance(current, dict) and current.get("resume"))
@@ -321,7 +335,8 @@ class StudyQueue:
         first_new = (kind == "new" and sch._is_new(before) and not _has_answer(before)
                      and key not in self.record["pending"])
         before = before or sch.new_state(now)
-        after = sch.on_remember(before, now) if remember else sch.on_forget(before, now)
+        after = {"known": sch.on_remember, "fuzzy": sch.on_fuzzy,
+                 "unknown": sch.on_forget}[feedback](before, now)
         self.states[key] = after
 
         if first_new:
