@@ -25,6 +25,8 @@ DATA = paths.data_root()
 # 冻结发行由 storage 自己解析安装目录；源码运行沿用原来的 ROOT。
 STORAGE_ROOT = None if paths.is_frozen() else ROOT
 import scheduler as sch
+import reviews
+from uuid import uuid4
 import vocabulary_test as vt
 import assessment_history as assessment_history
 import prediction as pred
@@ -51,7 +53,7 @@ LEGACY_PROGRESS_PATHS = tuple(os.path.join(directory, "progress.json")
                               for directory in storage.legacy_dirs(STORAGE_ROOT))
 LEGACY_WIN_PATHS = tuple(os.path.join(directory, "_win.json")
                          for directory in storage.legacy_dirs(STORAGE_ROOT))
-VERSION = "1.4.3"
+VERSION = "1.5.0"
 DEFAULTS_JOURNAL = "_v136_defaults_pending"
 RESET_PREF_KEYS = ("theme", "study_mode", "keybindings", "school_knowledge")
 LEGACY_RESET_PREF_KEYS = (*RESET_PREF_KEYS, "retry_gap", "learning_policy")
@@ -573,11 +575,22 @@ class Card(QWidget):
 
     # ---------- 数据 ----------
     def _load_progress(self):
-        legacy = (LEGACY_PROGRESS_PATHS if PROGRESS_PATH == DEFAULT_PROGRESS_PATH
-                  and not os.environ.get("VOCABAPP_DATA_DIR") else None)
         with warnings.catch_warnings(record=True) as notices:
             warnings.simplefilter("always", storage.StorageWarning)
-            p = storage.load_json(PROGRESS_PATH, {}, legacy_path=legacy)
+            p = storage.load_json(PROGRESS_PATH, {})
+        schema = p.get("memory_schema")
+        if schema not in (None, 2, sch.SCHEMA):
+            raise storage.StorageError("不支持此学习记录版本；原文件未覆盖。")
+        if schema != sch.SCHEMA and (p.get("states") or p.get("study_records")):
+            raise storage.StorageError("本版从零开始使用 FSRS；请先明确清空旧学习记录，原文件未覆盖。")
+        if not isinstance(p.get("review_log", []), list) or any(
+                not isinstance(event, dict) or "review_id" not in event or "effective" not in event
+                for event in p.get("review_log", [])):
+            raise storage.StorageError("复习日志格式异常；原文件未覆盖。")
+        if "scheduler_config" in p and p["scheduler_config"] != sch.MODEL.to_dict():
+            raise storage.StorageError("复习参数版本不匹配；原文件未覆盖。")
+        p.setdefault("review_log", [])
+        p["scheduler_config"] = sch.MODEL.to_dict()
         self.storage_notices.extend(str(notice.message) for notice in notices)
         if DEFAULTS_JOURNAL in p:
             self._recover_defaults_journal(p)
@@ -618,8 +631,11 @@ class Card(QWidget):
                 pred.validate_prediction_data(p["prediction_state"])
             except ValueError as error:
                 raise storage.StorageError("预测掌握记录格式异常；原文件未清空。" + str(error))
-        p["states"] = sch.migrate_states(p["states"], legacy=p.get("memory_schema") != 2)
-        p["memory_schema"] = 2
+        try:
+            p["states"] = sch.migrate_states(p["states"])
+        except (ValueError, TypeError, KeyError, OverflowError) as error:
+            raise storage.StorageError("FSRS 记忆状态异常；原文件未覆盖。" + str(error)) from error
+        p["memory_schema"] = sch.SCHEMA
         p["app_version"] = VERSION
         p["study_mode"] = p.get("study_mode") if p.get("study_mode") in ("brush", "choice") else "brush"
         normalize_retry_gap(p)
@@ -672,7 +688,7 @@ class Card(QWidget):
             self.progress.pop("theta", None)   # 出厂状态没有测试能力值
         else:
             self.progress["theta"] = self.theta
-        self.progress["memory_schema"] = 2
+        self.progress["memory_schema"] = sch.SCHEMA
         self.progress["app_version"] = VERSION
         self.progress["study_mode"] = self.study_mode
         self.progress["retry_gap"] = 4
@@ -1009,7 +1025,7 @@ class Card(QWidget):
                     button.setFixedHeight(height)
                 else:
                     button.setMinimumHeight(height)
-            for button in (self.btn_forget, self.btn_remember, self.btn_wrong, self.btn_next):
+            for button in (self.btn_forget, self.btn_fuzzy, self.btn_remember, self.btn_wrong, self.btn_next):
                 button.setMinimumHeight(round(BTN_H[i] * scale))
             for button in (self.btn_min, self.btn_gear, self.btn_back):
                 button.setFixedSize(round(22 * scale), round(20 * scale))
@@ -1186,7 +1202,7 @@ class Card(QWidget):
         hv.addWidget(self.history_scroll, 1)
         self.history_page.hide()
         self.root.addWidget(self.history_page, 1)
-        self._learning_buttons = ([self.btn_forget, self.btn_remember, self.btn_wrong, self.btn_next,
+        self._learning_buttons = ([self.btn_forget, self.btn_fuzzy, self.btn_remember, self.btn_wrong, self.btn_next,
                                   self.btn_study_dk, self.btn_study_next, self.btn_dontknow, self.btn_skip]
                                  + self.study_btns + self.opt_btns)
         self._window_buttons = [self.btn_min, self.btn_gear, self.btn_back, self.btn_close]
@@ -1250,13 +1266,17 @@ class Card(QWidget):
         self.btn_forget = QPushButton("不认识")
         self.btn_forget.setObjectName("brushForget")
         self.btn_forget.clicked.connect(lambda: self.act("forget"))
+        self.btn_fuzzy = QPushButton("模糊")
+        self.btn_fuzzy.setToolTip("费劲，但成功想起了意思")
+        self.btn_fuzzy.clicked.connect(lambda: self.act("fuzzy"))
         self.btn_remember = QPushButton("认识")
         self.btn_remember.setObjectName("remember")
         self.btn_remember.clicked.connect(lambda: self.act("remember"))
-        for b in (self.btn_forget, self.btn_remember):
+        for b in (self.btn_forget, self.btn_fuzzy, self.btn_remember):
             b.setCursor(Qt.PointingHandCursor)
             b.setMinimumHeight(46)
         fb.addWidget(self.btn_forget, 1)
+        fb.addWidget(self.btn_fuzzy, 1)
         fb.addWidget(self.btn_remember, 1)
         self.root.addWidget(self.front_bar)
 
@@ -1849,7 +1869,7 @@ class Card(QWidget):
         self.key_edits = {}
         self.btn_apply_keys = None
         self.key_dialog = None
-        for _title, actions in (("刷词答案", (("remember", "认识"), ("forget", "不认识"))),
+        for _title, actions in (("刷词答案", (("forget", "不认识"), ("fuzzy", "模糊"), ("remember", "认识"))),
                                 ("选择题答案", (("choice1", "选项 A"), ("choice2", "选项 B"),
                                                 ("choice3", "选项 C"), ("choice4", "选项 D"),
                                                 ("unknown", "不认识"))),
@@ -2084,7 +2104,7 @@ class Card(QWidget):
         outer = QVBoxLayout(dialog)
         outer.setContentsMargins(22, 18, 22, 18)
         outer.setSpacing(8)
-        sections = (("刷词", (("remember", "认识"), ("forget", "不认识"))),
+        sections = (("刷词", (("forget", "不认识"), ("fuzzy", "模糊"), ("remember", "认识"))),
                     ("选择题", (("choice1", "选项 A"), ("choice2", "选项 B"),
                                   ("choice3", "选项 C"), ("choice4", "选项 D"),
                                   ("unknown", "不认识"))),
@@ -2774,7 +2794,7 @@ class Card(QWidget):
             level = int(state.get("lv", 0))
         except (TypeError, ValueError):
             level = 0
-        caption = "复习 · 记忆等级 %d" % level if item["kind"] == "review" else "新词" + (" · 重现" if item["kind"] == "retry" else "")
+        caption = "复习" if item["kind"] == "review" else "新词" + (" · 重现" if item["kind"] == "retry" else "")
         self.status.setText(caption)
         self.word.setText(word_caption(word))
         self.ipa.setText(pronunciation(word))
@@ -2897,20 +2917,32 @@ class Card(QWidget):
         self._restore_snapshot(before, transient=True)
         QMessageBox.critical(self, "记录保存失败", "未推进这张卡片，原记录未清空。\n" + str(error))
 
-    def _answer_current(self, remember):
+    def _save_review(self):
+        self.cursor = self.study_engine.cursor
+        self.cursors[self.book_id] = self.cursor
+        self.save()
+
+    def _answer_current(self, feedback, chosen=None, correct=None):
         if not self._can_act():
             return False
         previous_snapshot = self.snapshot
         self._snapshot()
         item = self.queue[self.qi]
         self.corrected = False
+        mode = self.study_mode
+        request = dict(
+            review_id=uuid4().hex, presentation_id=item["presentation_id"],
+            expected_state_revision=item["expected_state_revision"],
+            word_key=item["w"]["w"], book_id=self.book_id, mode=mode,
+            ui_feedback=feedback, observed_correctness=("not_observed" if mode == "brush" or chosen is None
+                else "correct" if chosen == correct else "incorrect"),
+            response_source=("self_report" if mode == "brush" else "explicit_unknown" if chosen is None
+                             else "choice_answer"), chosen_index=chosen, correct_index=correct,
+            hint_exposure_before_answer=False, answered_at=time.time(),
+            content_revision="core-meaning:" + entry_meaning(item["w"]))
         try:
-            answered_at = time.time()
-            self.study_engine.answer(item, remember, answered_at)
-            self.cursor = self.study_engine.cursor
-            self.cursors[self.book_id] = self.cursor
-            self.last_action = (item["kind"], item["w"]["w"], remember)
-            self.save()
+            event = reviews.submit_review(self.progress, self.study_engine, item, request, self._save_review)
+            self.last_action = dict(review_id=event["review_id"], ui_feedback=feedback, mode=mode)
         except (storage.StorageError, ValueError) as error:
             self._study_save_error(error, self.snapshot)
             self.snapshot = previous_snapshot
@@ -2918,13 +2950,11 @@ class Card(QWidget):
         return True
 
     def act(self, action):
-        if self.mode != "front" or not self.queue:
+        if self.mode != "front" or not self.queue or self.study_mode != "brush":
             return
-        remember = action == "remember"
-        if action not in ("remember", "forget", "fuzzy"):
-            return
-        if self._answer_current(remember):
-            self._show_back(self.queue[self.qi]["w"], remember)
+        feedback = {"remember": "known", "forget": "unknown", "fuzzy": "fuzzy"}.get(action)
+        if feedback and self._answer_current(feedback):
+            self._show_back(self.queue[self.qi]["w"], feedback in ("known", "fuzzy"))
 
     def _study_answer(self, chosen):
         if self.mode != "choice" or self.choice_locked or not self.choice_question:
@@ -2932,8 +2962,8 @@ class Card(QWidget):
         if chosen not in (-1, 0, 1, 2, 3):
             return
         correct = self.choice_question["correct"]
-        remember = chosen == correct
-        if not self._answer_current(remember):
+        feedback = "known" if chosen == correct else "unknown"
+        if not self._answer_current(feedback, None if chosen == -1 else chosen, correct):
             return
         self.choice_locked = True
         for index, button in enumerate(self.study_btns):
@@ -2942,40 +2972,30 @@ class Card(QWidget):
                                "wrong" if index == chosen else "")
             button.style().unpolish(button)
             button.style().polish(button)
-        # 正误由选项状态体现；不另显示等级或重现规则，也不保留提示占位。
-        self.choice_hint.clear()
-        self.choice_hint.hide()
+        self.choice_hint.setText("认识" if feedback == "known" else "不认识")
+        self.choice_hint.show()
         self.btn_study_dk.hide()
         self.btn_study_next.show()
         self._set_mode("choice_back")
 
     def correct(self):
-        """把刚才的认识改为不认识，回滚原回答计数后重答。"""
-        if (not self._can_act() or not self.last_action or not self.last_action[2]
+        """Replace the last successful self-report/choice with one effective failure."""
+        if (not self._can_act() or not self.last_action
+                or self.last_action.get("ui_feedback") not in ("known", "fuzzy")
                 or self.corrected or self.mode not in ("back", "choice_back") or not self.snapshot):
             return
         before = self._capture_study()
-        if not self._restore_snapshot():
-            return
-        item = self.queue[self.qi]
         try:
-            self.study_engine.answer(item, False, time.time())
-            self.cursor = self.study_engine.cursor
-            self.cursors[self.book_id] = self.cursor
-            self.corrected = True
-            self.last_action = (item["kind"], item["w"]["w"], False)
-            self.qi += 1
-            found = self._pull_new(persist=False)
-            self.save()
-        except storage.StorageError as error:
+            reviews.correct_review(self.progress, self.study_engine, self.last_action["review_id"], self._save_review)
+        except (storage.StorageError, ValueError) as error:
             self._study_save_error(error, before)
             return
+        self.corrected = True
+        self.last_action = dict(self.last_action, ui_feedback="unknown")
         self.btn_wrong.setEnabled(False)
-        if found:
-            self.qi = len(self.queue) - 1
-            self._show_current()
-        else:
-            self._show_empty(persist=False)
+        # The rating is already committed. Advancing is a separate save; a failure
+        # must not resurrect the original Good/Hard or append another rating.
+        self._next0()
 
     def _next(self):
         if not self._can_act():
@@ -3007,16 +3027,19 @@ class Card(QWidget):
         self._show_current()
 
     def undo(self):
-        if not self._can_act() or self.mode not in ("front", "back", "choice", "choice_back", "empty"):
+        if (not self._can_act() or self.mode not in ("front", "back", "choice", "choice_back", "empty")
+                or not self.snapshot or not self.last_action or self.snapshot["book"] != self.book_id):
             return
         before = self._capture_study()
-        if not self._restore_snapshot():
-            return
         try:
-            self.save()
-        except storage.StorageError as error:
+            reviews.undo_review(self.progress, self.study_engine, self.last_action["review_id"], self._save_review)
+        except (storage.StorageError, ValueError) as error:
             self._study_save_error(error, before)
             return
+        self.queue = list(self.snapshot["queue"])
+        self.qi = self.snapshot["qi"]
+        key = self.study_record["current"]["key"]
+        self.queue[self.qi] = self.study_engine._item(key, self.study_record["current"]["kind"])
         self.snapshot = None
         self.last_action = None
         self._show_current()
@@ -3206,7 +3229,7 @@ class Card(QWidget):
             "限制\n题目难度和区分度未经实测标定。95%%模型区间只在这些固定参数和先验下成立，"
             "不涵盖题目歧义、词频偏差和模型不适配。稀疏分层样本不能证明逐层或逐词掌握。"
             "本版只测书面接受性词义识别，不测CATSS式主动回忆、拼写或听说强度。"
-            "测试结果不改变学习队列、真实记忆等级或已有预测状态。\n\n"
+            "测试结果不改变学习队列、真实记忆状态或已有预测状态。\n\n"
             "参考而非复刻\nVST：Nation & Beglar (2007)，词频分层和接受性识别。\n"
             "CATSS：Laufer & Goldstein (2004)，多强度模式自适应，不等同本实现的最大信息量CAT。\n"
             "VCheck：WordEngine开发方公开的IRT/CAT架构，其标定题库与完整算法未在本项目中使用。"
@@ -3768,7 +3791,7 @@ class Card(QWidget):
             self.study_status.setVisible(study and bool(parts))
 
     def _brush_correction_page(self):
-        return self.mode == "back" and bool(self.last_action and self.last_action[2])
+        return self.mode == "back" and bool(self.last_action and self.last_action.get("ui_feedback") in ("known", "fuzzy"))
 
     def _key_caption(self, text, action):
         if action == "next":
@@ -3782,8 +3805,10 @@ class Card(QWidget):
     def _refresh_key_hints(self):
         if not hasattr(self, "btn_remember"):
             return
-        self.btn_remember.setText(self._key_caption("认识", "remember"))
-        self.btn_forget.setText(self._key_caption("不认识", "forget"))
+        self.btn_fuzzy.setText("模糊" if self.compact else self._key_caption("模糊", "fuzzy"))
+        self.btn_fuzzy.setToolTip("费劲但成功想起意思 [" + keys.caption(self.key_bindings["fuzzy"]) + "]")
+        self.btn_remember.setText("认识" if self.compact else self._key_caption("认识", "remember"))
+        self.btn_forget.setText("不认识" if self.compact else self._key_caption("不认识", "forget"))
         self.btn_wrong.setText(self._key_caption("选错了", "forget"))
         self.btn_next.setText(self._key_caption("再看看" if self.mode == "empty" else "下一个", "next"))
         self.btn_study_next.setText(self._key_caption("下一个", "next"))
@@ -3828,7 +3853,7 @@ class Card(QWidget):
             if k == Qt.Key_Space:
                 return
         action = keys.event_action(ev, self.key_bindings, phase)
-        if action in ("remember", "forget"):
+        if action in ("remember", "forget", "fuzzy"):
             self.act(action)
         elif action == "next":
             self._next()
@@ -3988,10 +4013,7 @@ def main():
         ]
         states = w.progress["states"]
         for i, wd in enumerate(w.bank[:160]):
-            st = "mastered" if i < 40 else "learning"
-            states[wd["w"]] = {"st": st, "lv": 10 if st == "mastered" else 3,
-                               "due": None if st == "mastered" else now + 3600,
-                               "seen": 5, "lapse": 0, "streak": 0}
+            states[wd["w"]] = sch.on_remember(None, now - 1200)
         w.states = states
         w._set_theta(0.8)
         w.progress["welcome_done"] = True

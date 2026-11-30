@@ -19,7 +19,8 @@ def book(*keys):
 
 
 def learning(lv, due):
-    return {"st": "learning", "lv": lv, "due": due, "seen": lv, "lapse": 0, "streak": 0}
+    # A real FSRS Learning card, due at the fixture's requested moment.
+    return sch.on_remember(None, due - 600)
 
 
 def forgotten():
@@ -36,9 +37,14 @@ def restart(queue, words=None, retry_gap=None):
 
 
 class StudyQueueTests(unittest.TestCase):
+    def assert_current(self, actual, expected):
+        self.assertEqual({key: actual[key] for key in expected}, expected)
+        self.assertIsInstance(actual["presentation_id"], str)
+        self.assertIsInstance(actual["expected_state_revision"], int)
+
     def assert_item(self, item, key, kind, idx=None):
         self.assertIsNotNone(item)
-        self.assertEqual(set(item), {"kind", "w", "st", "idx"})
+        self.assertEqual(set(item), {"kind", "w", "st", "idx", "presentation_id", "expected_state_revision"})
         self.assertEqual((item["w"]["w"], item["kind"]), (key, kind))
         if idx is not None:
             self.assertEqual(item["idx"], idx)
@@ -59,7 +65,7 @@ class StudyQueueTests(unittest.TestCase):
         item = self.assert_item(queue.next(0), "a", "new", 0)
         self.assertIs(item["w"], words[0])
         self.assertIsNone(item["st"])
-        self.assertEqual(record["current"], {"kind": "new", "key": "a"})
+        self.assert_current(record["current"], {"kind": "new", "key": "a"})
         self.assertEqual(record["new_count"], 0)
         self.assertEqual(queue.next(0), item)
         queue.cursor = 1       # 即使游标变化，未答 current 也不能跳过。
@@ -71,7 +77,7 @@ class StudyQueueTests(unittest.TestCase):
         item = queue.next(0)
         after = queue.answer(item, True, 0)
         self.assertIs(after, queue.states["a"])
-        self.assertEqual((after["lv"], after["st"], after["due"]), (1, "learning", 300))
+        self.assertEqual((after["lv"], after["st"], after["due"]), (1, "fsrs_active", 600))
         self.assertEqual((queue.record["new_count"], queue.cursor, queue.record["current"]), (1, 1, None))
         snapshot = deepcopy((queue.states, queue.record))
         with self.assertRaises(ValueError):
@@ -94,7 +100,7 @@ class StudyQueueTests(unittest.TestCase):
                 item = self.assert_item(queue.next(0), "a", "retry", 0)
                 self.assertEqual((item["st"]["lv"], item["st"]["due"]), (0, None))
                 after = queue.answer(item, True, 0)
-                self.assertEqual((after["st"], after["lv"], after["due"]), ("learning", 1, 300))
+                self.assertEqual((after["st"], after["lv"], after["due"]), ("fsrs_active", 1, 600))
                 self.assertEqual(queue.record["new_count"], gap + 1)
                 self.assertNotIn("a", queue.record["pending"])
                 self.assert_item(queue.next(0), keys[gap + 1], "new", gap + 1)
@@ -121,6 +127,7 @@ class StudyQueueTests(unittest.TestCase):
         queue.answer(self.assert_item(queue.next(0), "a", "new"), False, 0)
         for key in "bcde":
             queue.states["old"]["due"] = 0
+            queue.states["old"]["fsrs_card"]["due"] = sch.utc(0).isoformat()
             count = queue.record["new_count"]
             queue.answer(self.assert_item(queue.next(0), "old", "review"), True, 0)
             self.assertEqual(queue.record["new_count"], count)
@@ -145,7 +152,7 @@ class StudyQueueTests(unittest.TestCase):
     def test_due_order_current_book_only_and_dynamic_enqueues(self):
         for order in ("abc", "cba", "bac"):
             with self.subTest(order=order):
-                states = {"a": learning(1, 0), "b": learning(2, -100), "c": learning(3, -5),
+                states = {"a": learning(1, 0), "b": learning(2, 0), "c": learning(3, 0),
                           "foreign": learning(1, -200)}
                 queue = StudyQueue(book(*order, "new"), states, {})
                 for idx, key in enumerate(order):
@@ -153,6 +160,7 @@ class StudyQueueTests(unittest.TestCase):
                 item = self.assert_item(queue.next(0), "new", "new", 3)
                 # 未答新词时，又一个旧词到期（真实 states 可被共享更新）。
                 states[order[1]]["due"] = 0
+                states[order[1]]["fsrs_card"]["due"] = sch.utc(0).isoformat()
                 queue.answer(self.assert_item(queue.next(0), order[1], "review", 1), False, 0)
                 self.assertEqual(queue.next(0), item)
                 self.assertNotIn("foreign", [w["w"] for w in queue.words])
@@ -163,17 +171,18 @@ class StudyQueueTests(unittest.TestCase):
             self.assert_item(queue.next(0), "new", "new", 1)
             self.assertEqual(queue.next_due_time(0), 5)
             self.assert_item(queue.next(), "old", "review", 0)
-            self.assertEqual(queue.record["held_current"], {"kind": "new", "key": "new"})
+            self.assert_current(queue.record["held_current"], {"kind": "new", "key": "new"})
             queue.answer(queue.next(), False)
-            self.assertEqual(queue.states["old"]["due"], 1299)
+            self.assertEqual(queue.states["old"]["due"], 1059)
 
     def test_unanswered_new_held_behind_all_due_reviews_then_restored(self):
         queue = StudyQueue(book("a", "b", "c", "x", "y"),
                            {"a": learning(1, 3), "b": learning(1, 1), "c": learning(1, 2)}, {})
         original = self.assert_item(queue.next(0), "x", "new", 3)
-        for idx, key in enumerate("abc"):
+        for key in "bca":
+            idx = "abc".index(key)
             item = self.assert_item(queue.next(3), key, "review", idx)
-            self.assertEqual(queue.record["held_current"], {"kind": "new", "key": "x"})
+            self.assert_current(queue.record["held_current"], {"kind": "new", "key": "x"})
             self.assertEqual((queue.record["new_count"], queue.cursor), (0, 3))
             queue.answer(item, False, 3)
             json.dumps(queue.record)
@@ -188,13 +197,13 @@ class StudyQueueTests(unittest.TestCase):
         queue = StudyQueue(book("a", "old", "fresh"), {"a": forgotten(), "old": learning(1, 5)}, record)
         self.assert_item(queue.next(0), "a", "retry", 0)
         queue.answer(self.assert_item(queue.next(5), "old", "review", 1), False, 5)
-        self.assertEqual(record["held_current"], {"kind": "retry", "key": "a"})
+        self.assert_current(record["held_current"], {"kind": "retry", "key": "a"})
         self.assertEqual((record["new_count"], record["pending"]["a"]), (2, 2))
         after = queue.answer(self.assert_item(queue.next(5), "a", "retry", 0), False, 5)
         self.assertEqual((record["new_count"], record["pending"]["a"], after["lv"]), (2, 6, 0))
 
     def test_restart_during_held_review_and_reverse_order(self):
-        queue = StudyQueue(book("a", "b", "c", "d"), {"a": learning(1, 3), "b": learning(1, 2)}, {})
+        queue = StudyQueue(book("a", "b", "c", "d"), {"a": learning(1, 2), "b": learning(1, 3)}, {})
         self.assert_item(queue.next(0), "c", "new", 2)
         self.assert_item(queue.next(3), "a", "review", 0)
         queue = restart(queue, book("d", "c", "b", "a"))
@@ -307,7 +316,7 @@ class StudyQueueTests(unittest.TestCase):
         queue = StudyQueue(book(*"abcdefg"), states, {}, known=set("abcdefg"))
         self.assert_item(queue.next(0), "b", "retry", 1)
         self.assert_item(queue.next(100), "c", "review", 2)
-        self.assertEqual(queue.record["held_current"], {"kind": "retry", "key": "b"})
+        self.assert_current(queue.record["held_current"], {"kind": "retry", "key": "b"})
         queue.answer(queue.next(100), True, 100)
         queue.answer(self.assert_item(queue.next(100), "b", "retry", 1), True, 100)
         queue.answer(self.assert_item(queue.next(100), "g", "new", 6), True, 100)
@@ -324,7 +333,7 @@ class StudyQueueTests(unittest.TestCase):
         self.assert_item(first.next(0), "first_only", "new", 1)
         self.assertNotIn("a", first.record["pending"])
         self.assert_item(second.next(0), "second_only", "new", 1)
-        self.assert_item(first.next(300), "a", "review", 0)
+        self.assert_item(first.next(states["a"]["due"]), "a", "review", 0)
         self.assertEqual(states["foreign"]["due"], 0)
 
     def test_invalid_current_state_is_not_resurrected(self):
@@ -370,25 +379,26 @@ class StudyQueueTests(unittest.TestCase):
         self.assertEqual(states["foreign"]["due"], 20)
         json.dumps(queue.record)
 
-    def test_all_ten_levels_through_queue(self):
+    def test_many_successes_never_retire_through_queue(self):
         queue = StudyQueue(book("a"), {}, {})
         queue.answer(self.assert_item(queue.next(0), "a", "new"), True, 0)
-        for old_lv in range(1, 10):
+        for _ in range(15):
             due = queue.states["a"]["due"]
             self.assertIsNone(queue.next(due - 1))
+            expected = sch.on_remember(queue.states["a"], due)
             after = queue.answer(self.assert_item(queue.next(due), "a", "review"), True, due)
-            self.assertEqual(after["lv"], old_lv + 1)
+            self.assertEqual(after, expected)
             self.assertEqual(queue.record["new_count"], 1)
-        self.assertEqual((queue.states["a"]["st"], queue.states["a"]["lv"], queue.states["a"]["due"]),
-                         ("mastered", 10, None))
-        self.assertIsNone(queue.next(10**12))
-        self.assertIsNone(queue.next_due_time(0))
+        self.assertTrue(sch._is_learning(queue.states["a"]))
+        self.assertIsNotNone(queue.next_due_time(0))
 
-    def test_review_forget_preserves_grade_and_never_adds_pending(self):
+    def test_review_forget_uses_fsrs_and_never_adds_pending(self):
         queue = StudyQueue(book("a"), {"a": learning(6, 0)}, {"new_count": 42})
         for now in (0, 345600):
+            expected = sch.on_forget(queue.states["a"], now)
             after = queue.answer(self.assert_item(queue.next(now), "a", "review"), False, now)
-            self.assertEqual((after["st"], after["lv"], after["due"]), ("learning", 6, now + 300))
+            self.assertEqual(after, expected)
+            self.assertTrue(sch._is_learning(after))
             self.assertEqual(queue.record["new_count"], 42)
             self.assertEqual(queue.record["pending"], {})
             self.assertIsNone(queue.next(now))
@@ -447,7 +457,7 @@ class StudyQueueTests(unittest.TestCase):
         queue.states["a"] = learning(1, 300)
         queue.answer(item, False, 1)
         self.assertEqual(queue.record["pending"], {"a": 0})
-        self.assertEqual(queue.record["held_current"], {"kind": "retry", "key": "a"})
+        self.assert_current(queue.record["held_current"], {"kind": "retry", "key": "a"})
         queue.answer(self.assert_item(queue.next(1), "fresh", "new"), True, 1)
         self.assertIsNone(queue.next(1))
 

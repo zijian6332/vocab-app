@@ -25,23 +25,21 @@ import theme as th
 from entries import CATEGORIES, meaning, memory_info, word_caption
 
 LEVEL_LINES = (
-    "等级 0：新词",
-    "等级 1：5 分钟后复习",
-    "等级 2：30 分钟",
-    "等级 3：12 小时",
-    "等级 4：1 天",
-    "等级 5：2 天",
-    "等级 6：4 天",
-    "等级 7：7 天",
-    "等级 8：15 天",
-    "等级 9：30 天",
-    "等级 10：已掌握，不再出现",
+    "新词：首次成功回忆前不设时间排期",
+    "认识：成功回忆，动态安排下次复习",
+    "模糊：费劲但想起，仅用于刷词",
+    "不认识：尚未入队的新词按四个首次新词计数重现",
+    "重学：已学旧词忘记后，由 FSRS 安排",
+    "四选一：答对认识；选错或不知道均不认识",
+    "复习：根据每个词的历史与实际间隔调整",
+    "到期：优先复习，未到期旧词继续等待",
+    "已学习：不会因达到固定等级而永久退出",
 )
 LEVEL_TEXT = "\n".join(LEVEL_LINES)
 
 
 def level_lines():
-    """说明窗口/测试共用的 11 行等级文案。"""
+    """动态复习说明。"""
     return LEVEL_LINES
 
 # 行高测量参数：与视图 delegate 的单元格内边距保持一致（见 TextWrapDelegate）
@@ -358,7 +356,7 @@ class WordTableModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if role == Qt.DisplayRole and orientation == Qt.Horizontal:
-            return ("单词 / 词组", "释义", "记忆等级")[section]
+            return ("单词 / 词组", "释义", "记忆状态")[section]
         return None
 
     def data(self, index, role=Qt.DisplayRole):
@@ -732,13 +730,13 @@ class BookCatalog(QWidget):
         if self.level_dialog is not None:
             self.level_dialog.close()
         dialog = QDialog(self.window())
-        dialog.setWindowTitle("记忆等级")
+        dialog.setWindowTitle("记忆状态")
         dialog.setWindowFlags(dialog.windowFlags() | Qt.WindowStaysOnTopHint)
         dialog.resize(420, 520)
         outer = QVBoxLayout(dialog)
         outer.setContentsMargins(22, 18, 22, 18)
         outer.setSpacing(7)
-        title = QLabel("记忆等级")
+        title = QLabel("记忆状态")
         title.setStyleSheet(th.label_qss(self.theme, "title", 18))
         outer.addWidget(title)
         outer.addSpacing(6)

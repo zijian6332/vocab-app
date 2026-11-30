@@ -10,6 +10,7 @@ sys.dont_write_bytecode = True
 APP = os.path.join(os.path.dirname(os.path.dirname(__file__)), "app")
 sys.path.insert(0, APP)
 from study_queue import StudyQueue
+import scheduler as sch
 
 
 def book(*keys):
@@ -22,7 +23,7 @@ def forgotten():
 
 
 def learning(due):
-    return {"st": "learning", "lv": 1, "due": due, "seen": 1, "lapse": 0}
+    return sch.on_remember(None, due - 600)
 
 
 class StudyRetryQueueTests(unittest.TestCase):

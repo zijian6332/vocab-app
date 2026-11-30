@@ -16,6 +16,7 @@ from PyQt5.QtGui import QKeySequence
 DEFAULT_BINDINGS = OrderedDict((
     ("remember", "Enter"),
     ("forget", "Space"),
+    ("fuzzy", "M"),
     ("choice1", "1"),
     ("choice2", "2"),
     ("choice3", "3"),
@@ -27,12 +28,12 @@ DEFAULT_BINDINGS = OrderedDict((
 BINDING_KEYS = tuple(DEFAULT_BINDINGS)
 PHASES = ("brush", "choice", "back")
 PHASE_ACTIONS = {
-    "brush": ("remember", "forget"),
+    "brush": ("remember", "forget", "fuzzy"),
     "choice": ("choice1", "choice2", "choice3", "choice4", "unknown"),
     "back": ("next",),
 }
 CONFLICT_GROUPS = (
-    ("remember", "forget"),
+    ("remember", "forget", "fuzzy"),
     ("choice1", "choice2", "choice3", "choice4", "unknown"),
 )
 # 同屏保留命令：Z 改判、Ctrl+Z 撤销、Esc/Tab、窗口/编辑危险组合。
@@ -89,6 +90,10 @@ def normalize(raw=None):
         if canonical.casefold() in _RESERVED_CI:
             raise ValueError("%s 使用了系统/改判保留键：%s" % (key, canonical))
         result[key] = canonical
+    if "fuzzy" not in raw:
+        used = {result[key].casefold() for key in ("remember", "forget")}
+        result["fuzzy"] = next(candidate for candidate in ("M", "F", "G", "H")
+                               if candidate.casefold() not in used)
     for group in CONFLICT_GROUPS:
         seen = {}
         for key in group:

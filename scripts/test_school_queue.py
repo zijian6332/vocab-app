@@ -21,8 +21,7 @@ def book(*keys):
 
 
 def learned(due=NOW):
-    return {"st": "learning", "lv": 2, "due": due, "seen": 2,
-            "lapse": 0, "custom": {"keep": [1, 2]}}
+    return dict(sch.on_remember(None, due - 600), custom={"keep": [1, 2]})
 
 
 def forgotten():
@@ -153,7 +152,9 @@ class SchoolQueueTests(unittest.TestCase):
         record = {"current": {"kind": "new", "key": "fresh", "marker": 9}}
         q = StudyQueue(book("an", "fresh"), {"an": learned()}, record, excluded={"an"})
         self.assert_item(q.next(NOW), "fresh", "new")
-        self.assertEqual(record["current"], {"kind": "new", "key": "fresh", "marker": 9})
+        self.assertEqual({key: record["current"][key] for key in ("kind", "key", "marker")},
+                         {"kind": "new", "key": "fresh", "marker": 9})
+        self.assertIsInstance(record["current"]["presentation_id"], str)
         self.assertNotIn("policy_held", record)
 
     def test_future_wake_excludes_school_and_resumes(self):

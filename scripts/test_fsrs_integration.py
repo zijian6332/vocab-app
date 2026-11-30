@@ -91,7 +91,10 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(revised['answered_at'], event['answered_at'])
             reviews.undo_review(self.p, self.q, event['review_id'], self.save)
             self.assertNotIn(key, self.p['states'])
-            self.assertEqual(self.q.record, event['queue_before'])
+            expected_queue = deepcopy(event['queue_before'])
+            expected_queue['current']['presentation_id'] = self.q.record['current']['presentation_id']
+            self.assertEqual(self.q.record, expected_queue)
+            self.assertNotEqual(self.q.record['current']['presentation_id'], event['presentation_id'])
             self.assertFalse(any(e['effective'] for e in self.p['review_log']))
             self.q.answer(self.q.next(1000), 'known', 1000)
 

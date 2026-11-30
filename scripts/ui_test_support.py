@@ -7,7 +7,7 @@
     app.DEFAULT_PROGRESS_PATH / DEFAULT_WIN_PATH（稳定记录目录）以及它们的
     .bak / .tmp / .tmp-* / .bak.tmp-* 恢复文件；
   * 进入沙箱时记录完整指纹；退出只校验、绝不覆盖/回滚/删除真实文件；
-  * 测试结果 / 截图写到 workspace 的 .vocab-ui-tests，不写 data/；
+  * 测试结果 / 截图写到 仓库的 .build/ui-tests，不写 data/；
   * 退出前先停掉所有 QTimer + window_ctl、关闭所有 Card 并 drain 事件，
     最后才恢复 main 的全局路径，避免迟到回调写真实记录；
   * 退出码：调用 finish 的脚本失败时 exit 非 0。
@@ -35,7 +35,8 @@ if os.path.join(APP_ROOT, "app") not in sys.path:
     sys.path.insert(0, os.path.join(APP_ROOT, "app"))
 
 # 工作区内的测试临时根目录：不写 vocab-app/data，也不往用户 temp 目录外扩
-TEST_ROOT = os.path.join(WORKSPACE, ".vocab-ui-tests")
+# Python 3.12 cannot create directories in the older sibling test folder on this host.
+TEST_ROOT = os.path.join(APP_ROOT, ".build", "ui-tests")
 
 
 # 这些是用户真实数据，任何测试都不能删/改

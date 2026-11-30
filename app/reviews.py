@@ -1,5 +1,6 @@
 """Structured learning events and atomic state/queue/log transactions; no Qt."""
 from copy import deepcopy
+from uuid import uuid4
 try:
     from . import scheduler as sch
 except ImportError:
@@ -103,6 +104,9 @@ def _apply(engine, item, request, log):
 
 def submit_review(progress, engine, item, review_input, save):
     request = validate_input(review_input)
+    if (progress.get('states') is not engine.states
+            or progress.get('study_records', {}).get(request['book_id']) is not engine.record):
+        raise ValueError('词书与当前学习队列不一致')
     if request['response_source'] == 'correction':
         raise ValueError('改判必须走 correct_review')
     log = progress.setdefault('review_log', [])
@@ -120,6 +124,8 @@ def correct_review(progress, engine, review_id, save):
     original = _find(log, review_id)
     if not original or original['ui_feedback'] not in ('known', 'fuzzy'):
         raise ValueError('当前回答不能改判')
+    if progress.get('study_records', {}).get(original['book_id']) is not engine.record:
+        raise ValueError('改判不属于当前词书')
     if original is not next((e for e in reversed(log) if e['effective']), None):
         raise ValueError('只能改判最近一次回答')
     key = original['word_key']
@@ -148,6 +154,8 @@ def undo_review(progress, engine, review_id, save):
     original = _find(progress.setdefault('review_log', []), review_id)
     if not original:
         raise ValueError('没有可撤销回答')
+    if progress.get('study_records', {}).get(original['book_id']) is not engine.record:
+        raise ValueError('撤销不属于当前词书')
     if original is not next((e for e in reversed(progress['review_log']) if e['effective']), None):
         raise ValueError('只能撤销最近一次回答')
     if engine.states.get(original['word_key']) != original['state_after']:
@@ -160,6 +168,7 @@ def undo_review(progress, engine, review_id, save):
             engine.states[key] = deepcopy(original['state_before'])
         engine.record.clear()
         engine.record.update(deepcopy(original['queue_before']))
+        engine.record['current']['presentation_id'] = uuid4().hex
         log[log.index(original)] = dict(original, effective=False, undone_at=sch.utc().isoformat())
         return original
     return _transaction(progress, engine, apply, save)

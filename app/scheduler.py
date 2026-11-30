@@ -16,7 +16,7 @@ _TERMINAL = ("retired", "mastered", "known", "suspended", "excluded")
 
 def utc(now=None):
     if now is None:
-        return datetime.now(timezone.utc)
+        return datetime.fromtimestamp(time.time(), timezone.utc)
     if isinstance(now, str):
         now = datetime.fromisoformat(now)
     if isinstance(now, datetime):

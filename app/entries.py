@@ -110,6 +110,11 @@ def memory_info(key, states, known=None, predicted=None):
     """返回 (分类, 真实等级或None, 标签)；预测永不伪造真实等级。"""
     state = states.get(key) or {}
     status = state.get("st")
+    if status == "fsrs_active" and state.get("fsrs_card"):
+        stage = state["fsrs_card"].get("state")
+        return "known", None, {1: "学习中", 2: "复习中", 3: "重学中"}.get(stage, "已学习")
+    if status in ("suspended", "excluded"):
+        return "known", None, "已暂停"
     try:
         level = max(0, min(10, int(state.get("lv", 0))))
     except (TypeError, ValueError):

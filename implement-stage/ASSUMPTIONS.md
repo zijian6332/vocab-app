@@ -12,3 +12,5 @@ ASK mode: never
 | A-006 | 构建环境与版本 | 独立 Python 3.12 venv，锁定 fsrs/PyQt5/PyInstaller，应用更新为 1.5.0；不更改系统 Python 3.8。 | interface | default |
 | A-007 | 旧格式误用新版本 | 非空旧记忆格式明确拒绝，未知未来 schema 不覆盖；本次授权清除不转化为每次升级自动清除的程序行为。 | interface | default |
 | A-008 | 两份文档关联的 UI | 同时完成学习反馈接线与模糊按钮，使真实用户可提交 Hard；四选一保持二档，不扩展例句或词汇量测评。 | interface | default |
+
+- A-009（interface / default）：本机 Python 3.12 对上级 `.vocab-ui-tests` 写入返回 WinError 5，使 tempfile 反复重试；UI 测试输出改用仓库内 `.build/ui-tests`，保留现有真实资料指纹和沙箱删除边界校验。

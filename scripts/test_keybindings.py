@@ -44,13 +44,13 @@ def action(key, modifiers=Qt.NoModifier, phase="brush", auto=False, bindings=Non
 
 
 def test_defaults():
-    expected = {"remember": "Enter", "forget": "Space", "choice1": "1",
+    expected = {"remember": "Enter", "forget": "Space", "fuzzy": "M", "choice1": "1",
                 "choice2": "2", "choice3": "3", "choice4": "4",
                 "unknown": "Space", "next": "Enter"}
     check(kb.normalize() == expected, "默认映射为 Enter/空格/1..4")
     check(kb.normalize(None) is not kb.DEFAULT_BINDINGS,
           "normalize 返回独立映射")
-    check(tuple(kb.DEFAULT_BINDINGS) == ("remember", "forget", "choice1", "choice2",
+    check(tuple(kb.DEFAULT_BINDINGS) == ("remember", "forget", "fuzzy", "choice1", "choice2",
                                          "choice3", "choice4", "unknown", "next"),
           "DEFAULT_BINDINGS 键顺序/动作名精确")
     check(kb.caption("Space") == "空格" and kb.caption("1") == "1",

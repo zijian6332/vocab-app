@@ -71,11 +71,11 @@ class TinyBooks:
 
 
 def fixture(**overrides):
-    data = {"memory_schema": 2, "book": A, "book_confirmed": True,
+    data = {"memory_schema": 3, "_v142_test_reset": 1, "book": A, "book_confirmed": True,
             "welcome_done": True, "quiz_declined": True, "theme": "light",
             "states": {}, "cursors": {A: 0, B: 0}, "orders": {
                 A: {"mode": "seq", "seed": 42}, B: {"mode": "shuffle", "seed": 52}},
-            "study_records": {}, "retry_gap": 3, "study_mode": "brush", "theta": None,
+            "study_records": {}, "retry_gap": 4, "study_mode": "brush", "theta": None,
             "history": [{"ts": 1999999900, "vocab": 100, "theta": 0, "baseline": True}],
             "future_metadata": {"keep": [7, {"unknown": True}]}}
     data.update(copy.deepcopy(overrides))
@@ -93,7 +93,23 @@ def shuffled(keys, seed):
     return keys
 
 
+def without_ids(value):
+    if isinstance(value, dict):
+        return {key: without_ids(item) for key, item in value.items()
+                if key not in ("presentation_id", "card_id")}
+    if isinstance(value, list):
+        return [without_ids(item) for item in value]
+    return value
+
+
 class OrderChangeTests(unittest.TestCase):
+    def assert_record(self, actual, expected):
+        expected = copy.deepcopy(expected)
+        for field in ("presentation_id", "expected_state_revision"):
+            if isinstance(expected.get("current"), dict) and field not in expected["current"]:
+                expected["current"][field] = actual["current"][field]
+        self.assertEqual(actual, expected)
+
     def setUp(self):
         set_nottest(True)
         self.stack = ExitStack()
@@ -251,24 +267,22 @@ class OrderChangeTests(unittest.TestCase):
         self.row(w, A)
         self.click(w.chip_shuffle)
         self.confirm(w)
-        self.assertEqual(w.study_record, record)
+        self.assert_record(w.study_record, record)
         self.assertEqual(current(w), ("new", "hotel"))
         w.close()
         restarted = self.card()
-        self.assertEqual(restarted.study_record, record)
+        self.assert_record(restarted.study_record, record)
         self.assertEqual(restarted.orders[A]["seed"], 42)
 
-    def test_due_filter_uses_shuffled_book_order_not_due_timestamp(self):
-        states = {"alpha": {"lv": 1, "st": "learning", "due": self.clock[0] - 900,
-                            "seen": 1, "lapse": 0, "streak": 0},
-                  "delta": {"lv": 1, "st": "learning", "due": self.clock[0] - 1,
-                            "seen": 1, "lapse": 0, "streak": 0}}
+    def test_due_learning_prioritizes_timestamp_then_book_order(self):
+        states = {"alpha": sch.on_remember(None, self.clock[0] - 1500),
+                  "delta": sch.on_remember(None, self.clock[0] - 601)}
         w = self.card(fixture(states=states, orders={A: {"mode": "shuffle", "seed": 42}}))
-        self.assertEqual(current(w), ("review", "delta"))
+        self.assertEqual(current(w), ("review", "alpha"))
         self.assertLess(states["alpha"]["due"], states["delta"]["due"])
         w.act("remember")
         w._next()
-        self.assertEqual(current(w), ("review", "alpha"))
+        self.assertEqual(current(w), ("review", "delta"))
         self.assertEqual(w.study_record["new_count"], 0)
         self.assertEqual(w.study_record["cursor"], 0)
 
@@ -286,14 +300,14 @@ class OrderChangeTests(unittest.TestCase):
         self.row(w, B)
         self.confirm(w)
         self.assertEqual(current(w), ("new", "echo"))
-        self.assertEqual(w.study_records[A], record_a)
-        self.assertEqual(w.study_records[B], record_b)
+        self.assert_record(w.study_records[A], record_a)
+        self.assert_record(w.study_records[B], record_b)
         self.assertIs(w.states, w.study_engine.states)
         w.close()
         restarted = self.card()
         self.assertEqual(restarted.book_id, B)
         self.assertEqual(current(restarted), ("new", "echo"))
-        self.assertEqual(restarted.study_record, record_b)
+        self.assert_record(restarted.study_record, record_b)
 
     def test_catalog_order_and_refilter_are_stable_without_committing_selection(self):
         w = self.card(fixture())
@@ -306,7 +320,7 @@ class OrderChangeTests(unittest.TestCase):
         expected = shuffled(KEYS, 42)
         self.assertEqual([x["w"] for x in w.catalog.model.entries], expected)
         ranks = {row["w"]: row.get("frq", 0) for row in WORDS}
-        catalog_expected = sorted(expected, key=lambda key: ranks[key])
+        catalog_expected = expected  # Catalog preserves the caller-selected book order.
         w.catalog.model.refilter(category="unlearned", query="")
         self.assertEqual([x["w"] for x in w.catalog.model.rows], catalog_expected)
         w.catalog.model.refilter(category="all", query="a")
@@ -333,7 +347,10 @@ class OrderChangeTests(unittest.TestCase):
 
     def test_readonly_real_book_copy_ui_matches_review_current_then_shuffle_trace(self):
         # 只读真实资料，随后只将副本写入Sandbox；默认app.main从不调用。
-        original = json.loads((ROOT / "data" / "progress.json").read_text(encoding="utf-8"))
+        # Use public book assets and synthetic progress; never depend on personal records.
+        original = fixture(book=real_books.DEFAULT, states={}, study_records={},
+                           orders={real_books.DEFAULT: {"mode": "shuffle", "seed": 42}},
+                           cursors={real_books.DEFAULT: 0})
         bank = json.loads((ROOT / "data" / "bank.json").read_text(encoding="utf-8"))
         data = copy.deepcopy(original)
         data.update(book_confirmed=True, welcome_done=True, quiz_declined=True, study_mode="brush")
@@ -347,7 +364,7 @@ class OrderChangeTests(unittest.TestCase):
         if mode == "shuffle":
             random.Random(data["orders"][bid]["seed"]).shuffle(expected)
         reference = StudyQueue(expected, copy.deepcopy(data["states"]),
-                               copy.deepcopy(data["study_records"][bid]), 3)
+                               copy.deepcopy(data["study_records"].get(bid, {})), 4)
         w = self.card(data)
         self.assertEqual([x["w"] for x in w.queue_words], [x["w"] for x in expected])
         trace = []
@@ -361,8 +378,8 @@ class OrderChangeTests(unittest.TestCase):
             w.act("remember")
             w._next()
             reference.next(self.clock[0])
-            self.assertEqual(w.states, reference.states)
-            self.assertEqual(w.study_record, reference.record)
+            self.assertEqual(without_ids(w.states), without_ids(reference.states))
+            self.assertEqual(without_ids(w.study_record), without_ids(reference.record))
         print("READONLY_REAL_UI_TRACE", json.dumps(trace, ensure_ascii=False))
         saved = self.sb.read_progress()
         key = current(w)
