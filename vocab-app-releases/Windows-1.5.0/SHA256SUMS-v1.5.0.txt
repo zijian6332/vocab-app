@@ -1,0 +1,1 @@
+db1bcdf27b257290388ae2505c730fb05d207bd57749cbe2bf9f966d6379ae8c  VocabApp-1.5.0-windows-x64.zip
