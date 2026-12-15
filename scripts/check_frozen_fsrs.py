@@ -12,6 +12,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE = Path(sys.argv[1]).resolve()
+VERSION = sys.argv[2] if len(sys.argv) > 2 else '1.5.0'
 assert EXE.is_file() and (EXE.parent / '_internal' / 'python312.dll').is_file()
 test_root = ROOT / '.build' / 'frozen-tests'
 test_root.mkdir(exist_ok=True)
@@ -50,7 +51,8 @@ def window(pid):
     target_pids = {pid}
     log_path = profile / 'startup.log'
     if log_path.exists():
-        matches = re.findall(r'start version=1.5.0 .*pid=(\d+)', log_path.read_text(encoding='utf-8'))
+        matches = re.findall(r'start version=' + re.escape(VERSION) + r' .*pid=(\d+)',
+                             log_path.read_text(encoding='utf-8'))
         if matches:
             target_pids.add(int(matches[-1]))
     def visit(hwnd, _):
@@ -81,7 +83,7 @@ try:
         process = subprocess.Popen([str(EXE), '--nottest'], cwd=str(EXE.parent), env=env,
                                    creationflags=subprocess.CREATE_NO_WINDOW)
         hwnd = wait_for(lambda: window(process.pid))
-        wait_for(lambda: read().get('app_version') == '1.5.0')
+        wait_for(lambda: read().get('app_version') == VERSION)
         if mode == 'brush':
             key(hwnd, ord('M'))
             wait_for(lambda: read().get('review_log'))
@@ -105,7 +107,7 @@ try:
         process = subprocess.Popen([str(EXE), '--nottest'], cwd=str(EXE.parent), env=env,
                                    creationflags=subprocess.CREATE_NO_WINDOW)
         hwnd = wait_for(lambda: window(process.pid))
-        wait_for(lambda: read().get('app_version') == '1.5.0')
+        wait_for(lambda: read().get('app_version') == VERSION)
         assert read()['states'] == before['states']
         assert read()['review_log'] == before['review_log']
         user32.PostMessageW(hwnd, 0x0010, 0, 0)

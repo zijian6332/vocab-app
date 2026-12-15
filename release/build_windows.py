@@ -5,9 +5,9 @@
     .build\\venv\\Scripts\\python.exe -B release\\build_windows.py
 
 产物：
-    vocab-app-releases\\Windows\\VocabApp-1.4.3-windows-x64\\
-    vocab-app-releases\\Windows\\VocabApp-1.4.3-windows-x64.zip
-    vocab-app-releases\\Windows\\SHA256SUMS-v1.4.3.txt
+    vocab-app-releases\\Windows-1.5.1\\VocabApp-1.5.1-windows-x64\\
+    vocab-app-releases\\Windows-1.5.1\\VocabApp-1.5.1-windows-x64.zip
+    vocab-app-releases\\Windows-1.5.1\\SHA256SUMS-v1.5.1.txt
 
 约束：
 * 运行资产只按白名单复制，绝不整目录打包；个人记录、恢复文件、日志、
@@ -23,8 +23,8 @@ import tempfile
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = "1.5.0"
-BUILD_ID = "fsrs-20261130-r2"
+VERSION = "1.5.1"
+BUILD_ID = "1.5.1-windows-dpi"
 RELEASE_PARENT = os.path.join(ROOT, "vocab-app-releases")
 RELEASE_ROOT = os.path.join(RELEASE_PARENT, "Windows-" + VERSION)
 DIST_NAME = "VocabApp-%s-windows-x64" % VERSION
@@ -67,12 +67,13 @@ USAGE = """背单词 V{version}（Windows x64 便携版）
   3. 学习记录保存在同一文件夹的 userdata\\ 内；换电脑时连文件夹一起复制即可。
      如果放在只读目录（例如 Program Files），记录会自动改存到
      %LOCALAPPDATA%\\VocabAppWindows\\。
+  4. 窗口大小和文字跟随 Windows 显示缩放，普通窗和紧凑窗均适用。
 
 复习规则
   刷词：不认识 / 模糊（费劲但想起）/ 认识。
   四选一：答对认识，选错或主动不知道均不认识。
   每词独立排期，到期旧词优先；没有固定十级出库。
-  本次更新从零开始，不自动迁移旧学习进度。
+  1.5.1 沿用 1.5.0 的学习记录格式。
 
 清空记录
   先关闭 VocabApp，再双击 ResetRecords.exe。它会先列出将要删除的文件，
@@ -146,8 +147,6 @@ def check_environment():
 
 
 def require_fresh_paths():
-    if VERSION != "1.5.0":
-        fail("Windows 发行版本必须为 1.5.0")
     for path in (DIST, WORK, STAGING_CONFIG):
         if os.path.lexists(path):
             fail("构建路径已存在，拒绝覆盖或删除：" + path)

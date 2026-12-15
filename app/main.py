@@ -53,7 +53,7 @@ LEGACY_PROGRESS_PATHS = tuple(os.path.join(directory, "progress.json")
                               for directory in storage.legacy_dirs(STORAGE_ROOT))
 LEGACY_WIN_PATHS = tuple(os.path.join(directory, "_win.json")
                          for directory in storage.legacy_dirs(STORAGE_ROOT))
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 DEFAULTS_JOURNAL = "_v136_defaults_pending"
 RESET_PREF_KEYS = ("theme", "study_mode", "keybindings", "school_knowledge")
 LEGACY_RESET_PREF_KEYS = (*RESET_PREF_KEYS, "retry_gap", "learning_policy")
@@ -3931,6 +3931,10 @@ class Card(QWidget):
 
 def main():
     set_windows_app_id()
+    if sys.platform == "win32":
+        # 保留 Windows 的分数缩放比例，例如 125%，由 Qt 同步缩放文字与布局。
+        QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
+        QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
     configure_application_icon(app)
     destructive_debug = {"--seed", "--history", "--chart", "--result", "--back"}
