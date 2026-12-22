@@ -72,7 +72,7 @@ VocabApp 是一款可以贴在 Windows 屏幕边缘的离线背单词工具。
 ## 升级、备份与隐私
 
 - **升级或换电脑**时，先退出程序，备份旧版的 `userdata` 文件夹，再把它复制到新版 `VocabApp.exe` 旁边。若目标目录已有记录，先单独备份，避免覆盖。安装目录只读时，记录通常保存在 `%LOCALAPPDATA%\VocabAppWindows`。
-- **学习记录留在本机。** 程序保留上一份有效备份。复习优化也在本机完成，无需上传单词或作答记录。Windows 版与 [DSH Web 插件](https://github.com/zijian-ai-projects/dsh-vocab) 各自保存进度，互不自动同步。
+- **学习记录留在本机。** 程序保留上一份有效备份。复习优化也在本机完成，无需上传单词或作答记录。Windows 版与 [DSH Web 插件](https://github.com/zijian6332/dsh-vocab) 各自保存进度，互不自动同步。
 - **`ResetRecords.exe` 用于清空学习记录。** 日常启动请使用 `VocabApp.exe`。便携版未签名，若 Windows 显示 SmartScreen 提示，请先核对下载来源和上方的 SHA-256。
 
 ## 从源码运行
