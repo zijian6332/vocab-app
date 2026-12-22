@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """极简背单词卡片（PyQt5）
 
-学习：自由节奏，先复习后新词；卡片上只有单词，点完才淡入释义。
+学习：自由节奏，默认新旧交替；卡片上只有单词，点完才淡入释义。
 首次打开：先推荐做词汇量测试（也可以跳过，直接选词书开始学）。
 设置（⚙）：背景 / 词汇量测试入口与历史记录 / 词书与已学进度。
 """
@@ -26,12 +26,14 @@ DATA = paths.data_root()
 STORAGE_ROOT = None if paths.is_frozen() else ROOT
 import scheduler as sch
 import reviews
+import study_plan
 from uuid import uuid4
 import vocabulary_test as vt
 import assessment_history as assessment_history
 import prediction as pred
 import theme as th
 import books as bk
+from linguaclip_book import BOOK_ID as CLIP_BOOK, ClipBook
 import storage
 from study_queue import StudyQueue
 import keybindings as keys
@@ -53,9 +55,9 @@ LEGACY_PROGRESS_PATHS = tuple(os.path.join(directory, "progress.json")
                               for directory in storage.legacy_dirs(STORAGE_ROOT))
 LEGACY_WIN_PATHS = tuple(os.path.join(directory, "_win.json")
                          for directory in storage.legacy_dirs(STORAGE_ROOT))
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 DEFAULTS_JOURNAL = "_v136_defaults_pending"
-RESET_PREF_KEYS = ("theme", "study_mode", "keybindings", "school_knowledge")
+RESET_PREF_KEYS = ("theme", "study_mode", "memory_mode", "keybindings", "school_knowledge", *study_plan.DEFAULTS)
 LEGACY_RESET_PREF_KEYS = (*RESET_PREF_KEYS, "retry_gap", "learning_policy")
 # V1.4.2 优化：按用户要求清空旧词汇量测试数据，测试回到出厂状态。
 # 只涉及测试字段；学习进度、词书、预测掌握、键位与主题保留。
@@ -459,6 +461,7 @@ class Card(QWidget):
         self._ready_for_close = False
         self._applying_scale = False
         self.storage_notices = []
+        self.clip_book = ClipBook(os.path.dirname(PROGRESS_PATH))
         self.progress = self._load_progress()
         self.states = self.progress.setdefault("states", {})
         self.cursors = self.progress.setdefault("cursors", {})
@@ -469,7 +472,7 @@ class Card(QWidget):
         self.study_mode = self.progress.get("study_mode", "brush")
         self.key_bindings = dict(self.progress["keybindings"])
         self.progress["keybindings"] = dict(self.key_bindings)
-        self.retry_gap = 4            # 固定隔 4 个其它首次新词回答后重现
+        self.retry_gap = 4            # 兼容旧版进度字段
         self.settings_study_mode_start = self.study_mode
         self.catalog_src = "books"
         self.choice_question = None
@@ -594,6 +597,7 @@ class Card(QWidget):
         self.storage_notices.extend(str(notice.message) for notice in notices)
         if DEFAULTS_JOURNAL in p:
             self._recover_defaults_journal(p)
+        study_plan.normalize(p)
         p.pop("input_mode", None)
         p.pop("catalog_sort", None)
         try:
@@ -636,6 +640,8 @@ class Card(QWidget):
         except (ValueError, TypeError, KeyError, OverflowError) as error:
             raise storage.StorageError("FSRS 记忆状态异常；原文件未覆盖。" + str(error)) from error
         p["memory_schema"] = sch.SCHEMA
+        if p.get("memory_mode") not in sch.MEMORY_MODES:
+            p["memory_mode"] = "fsrs"
         p["app_version"] = VERSION
         p["study_mode"] = p.get("study_mode") if p.get("study_mode") in ("brush", "choice") else "brush"
         normalize_retry_gap(p)
@@ -700,7 +706,7 @@ class Card(QWidget):
         """恢复已确认的词书（兼容旧 id / 教材系列伪 id）；未选书不兜底。"""
         if not saved:
             return None
-        if saved in bk.BY_ID:
+        if saved == CLIP_BOOK or saved in bk.BY_ID:
             return saved
         gid, series = parse_series_id(saved)
         if gid and series_union_words(gid, series):
@@ -717,9 +723,13 @@ class Card(QWidget):
                 return bk.words(bk.DEFAULT)
             words = series_union_words(gid, series)
             return words or bk.words(gid)      # 系列失效时退回分组并集
+        if book_id == CLIP_BOOK:
+            return self.clip_book.meta["words"]
         return bk.words(book_id)
 
     def _meaning_book(self, book_id):
+        if book_id == CLIP_BOOK:
+            return self.clip_book.meta
         """查找实际词书、并集或教材系列对应的分类信息。"""
         if not book_id:
             return {}
@@ -736,6 +746,8 @@ class Card(QWidget):
 
     def _book_words(self, book_id):
         """返回当前词书的学习词条，保留通用测验使用的原始词库。"""
+        if book_id == CLIP_BOOK:
+            return list(self.clip_book.entries)
         book = self._meaning_book(book_id)
         stage = level_meanings.stage_for_main(book.get("main"))
         entries = (self.bank_map[key] for key in self._book_word_strs(book_id)
@@ -801,6 +813,8 @@ class Card(QWidget):
                         "source_status": "community_compilation", "source_version": "community",
                         "source_note": "词表由民间整理；教材系列全选按现有成员首次出现去重。",
                         "is_union": False, "is_series": True}
+        if book_id == CLIP_BOOK:
+            return dict(self.clip_book.meta)
         b = dict(bk.get(book_id))
         b["is_series"] = False
         return b
@@ -824,6 +838,8 @@ class Card(QWidget):
         gid, series = parse_series_id(book_id)
         if gid:
             return "%s 全选" % series
+        if book_id == CLIP_BOOK:
+            return self.clip_book.meta["name"]
         b = bk.get(book_id)
         g = bk.GROUPS.get(b.get("group"))
         return g["name"] if g else (b.get("display") or b["name"])
@@ -880,7 +896,10 @@ class Card(QWidget):
         self.study_record = self.study_records.setdefault(
             self.book_id, {"cursor": self.cursors.get(self.book_id, 0)})
         self.study_engine = StudyQueue(self.queue_words, self.states, self.study_record,
-                                      retry_gap=self.retry_gap, known=self.known,
+                                      memory_mode=self.progress["memory_mode"],
+                                      study_order=self.progress["study_order"],
+                                      review_log=self.progress["review_log"],
+                                      scheduler=sch.MODEL,
                                       excluded=school.words(school.normalize(self.progress.get("school_knowledge"))))
         self.cursor = self.study_engine.cursor
 
@@ -917,6 +936,16 @@ class Card(QWidget):
             return
         now = time.time()
         self._refresh_learning_status(now)
+        if self.clip_book.refresh():
+            if self.mode == "books" and self.nav_level == 1:
+                self._build_nav_level()
+                self._refresh_books()
+            if self.book_id == CLIP_BOOK:
+                self.book_words = self._book_words(CLIP_BOOK)
+                self.queue_words = self._order_words(self.book_words, self.order_mode, self._seed(CLIP_BOOK))
+                self._make_engine()
+                if self.mode == "empty":
+                    self.waiting_due = now
         if self.mode != "empty" or not self.study_engine:
             return
         if self.window_ctl.collapsed:
@@ -1153,7 +1182,7 @@ class Card(QWidget):
         top.addWidget(self.status)
         self.study_status = QLabel("")
         self.study_status.setTextFormat(Qt.PlainText)
-        self.study_status.setToolTip("新词：首次学习；复习：到期词。")
+        self.study_status.setToolTip("新词为首次学习，重考为上次未答出的词，复习为其他到期词。")
         top.addWidget(self.study_status)
         top.addStretch(1)
         self.btn_skip = QPushButton("暂停并退出")
@@ -1713,6 +1742,8 @@ class Card(QWidget):
         if self.nav_level == 1:
             mains = bk.mains()
             self.books_lead.setText("选择主类")
+            if self.clip_book.stamp or self.book_id == CLIP_BOOK:
+                self._add_nav_item_row(self.clip_book.meta)
             for m in mains:
                 self._add_nav_row(m["name"], m["id"],
                                   lambda _=False, mid=m["id"]: self._nav_into_main(mid),
@@ -1848,6 +1879,22 @@ class Card(QWidget):
         layout.addLayout(modes)
         layout.addSpacing(6)
 
+        layout.addWidget(self.reg(QLabel("复习方式"), "note", 12))
+        memory = QHBoxLayout()
+        self.memory_chips = {}
+        for key, caption in (("fsrs", "FSRS 自适应"), ("simple", "简单等级")):
+            button = QPushButton(caption)
+            button.setObjectName("chip")
+            button.setCursor(Qt.PointingHandCursor)
+            button.setMinimumHeight(30)
+            button.clicked.connect(lambda _, k=key: self._commit_preferences({"memory_mode": k}))
+            self.memory_chips[key] = button
+            memory.addWidget(button)
+        memory.addStretch(1)
+        layout.addLayout(memory)
+        layout.addSpacing(6)
+
+        self.plan = study_plan.PlanControls(self, layout)
         scope_heading = self.reg(QLabel("已认识词汇范围—开启后跳过对应词汇的学习"), "note", 12)
         scope_heading.setWordWrap(True)
         scope_heading.setToolTip("以小学／中考／高考大纲英语词汇三本词书为准；包括已学词的复现。关闭后恢复原记录与排期。")
@@ -2009,6 +2056,8 @@ class Card(QWidget):
         self.t = th.get(self.theme_key)
         if self.study_engine is not None:
             self.study_engine.retry_gap = 4
+            self.study_engine.memory_mode = self.progress["memory_mode"]
+            self.study_engine.study_order = self.progress["study_order"]
 
     def _apply_preference_ui(self, changed=None):
         changed = None if changed is None else frozenset(changed)
@@ -2227,7 +2276,7 @@ class Card(QWidget):
         old_window.update(old_state)
         old_compact = self.window_ctl.compact
         journal = {"schema": 1, "preferences": before, "window": old_window}
-        defaults = {"theme": th.DEFAULT, "study_mode": "brush",
+        defaults = {**study_plan.DEFAULTS, "theme": th.DEFAULT, "study_mode": "brush", "memory_mode": "fsrs",
                     "keybindings": dict(keys.DEFAULT_BINDINGS), "school_knowledge": "off"}
         self._window_save_timer.stop()
         self.progress[DEFAULTS_JOURNAL] = journal
@@ -2356,7 +2405,7 @@ class Card(QWidget):
         mode = self.pre_settings_mode
         changed = self.study_mode != self.settings_study_mode_start
         school_changed = getattr(self, "_school_changed_in_settings", False)
-        if school_changed:
+        if school_changed or mode == "empty":
             before = self._capture_study()
             try:
                 self._make_engine()
@@ -2502,6 +2551,12 @@ class Card(QWidget):
     # ---------- 设置内容 ----------
     def _refresh_settings(self):
         self._refresh_window_controls()
+        self.plan.refresh()
+        memory = self.progress["memory_mode"]
+        for key, button in self.memory_chips.items():
+            button.setProperty("on", "1" if key == memory else "0")
+            button.style().unpolish(button)
+            button.style().polish(button)
         for key, button in self.study_mode_chips.items():
             button.setProperty("on", "1" if key == self.study_mode else "0")
             button.style().unpolish(button)
@@ -2800,17 +2855,12 @@ class Card(QWidget):
     def _show_current(self):
         item = self.queue[self.qi]
         word = item["w"]
-        state = self.states.get(word["w"]) or {}
-        try:
-            level = int(state.get("lv", 0))
-        except (TypeError, ValueError):
-            level = 0
-        caption = "复习" if item["kind"] == "review" else "新词" + (" · 重现" if item["kind"] == "retry" else "")
-        self.status.setText(caption)
+        self.status.setText(study_plan.item_label(item))
         self.word.setText(word_caption(word))
         self.ipa.setText(pronunciation(word))
         self.meaning.setText(entry_meaning(word))
         self.meaning.setTextFormat(Qt.PlainText)
+        self.meaning.setToolTip("")
         self.btn_next.setText("下一个")
         self.corrected = False
         if self.study_mode == "choice":
@@ -2855,6 +2905,7 @@ class Card(QWidget):
 
     def _show_back(self, word, remember):
         self.meaning.setText(entry_meaning(word))
+        self.meaning.setToolTip(word.get("context", ""))
         self.btn_wrong.setVisible(remember)
         self.btn_wrong.setEnabled(True)
         self._set_mode("back")
@@ -2864,12 +2915,19 @@ class Card(QWidget):
         self.fade.setEndValue(1.0)
         self.fade.start()
 
+    @staticmethod
+    def _interval_text(seconds):
+        if seconds <= 0:
+            return "已到期"
+        for unit, label in ((86400, "天"), (3600, "小时"), (60, "分钟")):
+            if seconds >= unit or unit == 60:
+                return "%d %s后" % (math.ceil(seconds / unit), label)
+
     def _empty_note(self):
         due = getattr(self, "waiting_due", None)
         now = time.time()
         if due is not None:
-            minutes = max(1, math.ceil((due - now) / 60))
-            text = "下次复习约 %d 分钟后\n到期会自动出现" % minutes
+            text = "下次复习 · %s\n到期会自动出现" % self._interval_text(due - now)
         else:
             text = "当前没有新词和到期词\n可在设置中查看或更换词书"
         if self.meaning.text() != text:
@@ -2883,6 +2941,7 @@ class Card(QWidget):
         self._due_timer.start()
         self.fade.stop()
         self.status.clear()
+        self.meaning.setToolTip("")
         self.word.setText(self._book_name(self.book_id))
         self.ipa.clear()
         self._set_mode("empty")
@@ -3794,9 +3853,14 @@ class Card(QWidget):
         parts = []
         study = self.mode in ("front", "back", "empty", "choice", "choice_back")
         if study and self.mode != "empty" and self.queue and 0 <= self.qi < len(self.queue):
-            kind = self.queue[self.qi]["kind"]
-            # retry 是尚未认识的新词重现，不是有等级/到期时间的旧词复习。
-            parts.append("新词" if kind in ("new", "retry") else "复习")
+            parts.append(study_plan.item_label(self.queue[self.qi]))
+            if self.mode in ("back", "choice_back"):
+                state = self.states.get(self.queue[self.qi]["w"]["w"], {})
+                if state.get("due") is not None:
+                    due = self._interval_text(state["due"] - (time.time() if now is None else now))
+                    if not self.compact and state.get("memory_mode") == "simple" and state.get("simple_level"):
+                        parts.append("第 %d 级" % state["simple_level"])
+                    parts.append(due if self.compact or due == "已到期" else "下次 " + due)
         self.study_status.setText(" · ".join(parts))
         if not hasattr(self, "window_ctl") or not (self.window_ctl.collapsed or self.window_ctl.animating):
             self.study_status.setVisible(study and bool(parts))
@@ -4049,6 +4113,9 @@ def main():
             w.progress["welcome_done"] = False
             w.welcome()
         QTimer.singleShot(900, _show_welcome)
+    if "--linguaclip" in sys.argv and w.clip_book.stamp:
+        w.open_books("settings" if w.book_id else "welcome")
+        w._pick_book(CLIP_BOOK)
     if "--books" in sys.argv:
         QTimer.singleShot(900, lambda: w.open_books("welcome"))
     if "--settings" in sys.argv:

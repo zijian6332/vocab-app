@@ -25,13 +25,13 @@ import theme as th
 from entries import CATEGORIES, meaning, memory_info, word_caption
 
 LEVEL_LINES = (
-    "新词：首次成功回忆前不设时间排期",
-    "认识：成功回忆，动态安排下次复习",
-    "模糊：费劲但想起，仅用于刷词",
-    "不认识：尚未入队的新词按四个首次新词计数重现",
-    "重学：已学旧词忘记后，由 FSRS 安排",
+    "FSRS 按每个词的答题记录和间隔安排复习",
+    "简单等级从 10 分钟到 120 天，共 8 级",
+    "认识升一级，模糊保级，不认识降两级",
+    "新词首次答错，1 分钟后再考",
+    "模糊表示费劲但想起来了，仅用于刷词",
     "四选一：答对认识；选错或不知道均不认识",
-    "复习：根据每个词的历史与实际间隔调整",
+    "在设置中切换复习方式，下次作答时生效",
     "到期：优先复习，未到期旧词继续等待",
     "已学习：不会因达到固定等级而永久退出",
 )
@@ -334,6 +334,8 @@ class WordTableModel(QAbstractTableModel):
             for entry, (word_ci, meaning_ci), (entry_cat, _) in zip(
                     self.entries, self._search, self._meta):
                 if cat == "learned" and entry_cat == "unlearned":
+                    continue
+                if cat == "known" and entry_cat != "known":
                     continue
                 if cat == "unlearned" and entry_cat != "unlearned":
                     continue

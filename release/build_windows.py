@@ -2,18 +2,19 @@
 """构建 Windows x64 便携发行包（开发工具，不随发行物发布）。
 
 用法（必须用隔离构建环境的解释器）：
-    .build\\venv\\Scripts\\python.exe -B release\\build_windows.py
+    .build\\dpi-venv\\Scripts\\python.exe -B release\\build_windows.py
 
 产物：
-    vocab-app-releases\\Windows-1.5.1\\VocabApp-1.5.1-windows-x64\\
-    vocab-app-releases\\Windows-1.5.1\\VocabApp-1.5.1-windows-x64.zip
-    vocab-app-releases\\Windows-1.5.1\\SHA256SUMS-v1.5.1.txt
+    vocab-app-releases\\Windows-1.5.2\\VocabApp-1.5.2-windows-x64\\
+    vocab-app-releases\\Windows-1.5.2\\VocabApp-1.5.2-windows-x64.zip
+    vocab-app-releases\\Windows-1.5.2\\SHA256SUMS-v1.5.2.txt
 
 约束：
 * 运行资产只按白名单复制，绝不整目录打包；个人记录、恢复文件、日志、
   测试/开发材料一律不进包。
 * 只创建版本化 staging/work/config 与新发行目标；发现既有路径即失败，不覆盖或删除任何档案。
 """
+import ast
 import hashlib
 import os
 import shutil
@@ -23,8 +24,8 @@ import tempfile
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = "1.5.1"
-BUILD_ID = "1.5.1-windows-dpi"
+VERSION = "1.5.2"
+BUILD_ID = VERSION + "-windows-defaults"
 RELEASE_PARENT = os.path.join(ROOT, "vocab-app-releases")
 RELEASE_ROOT = os.path.join(RELEASE_PARENT, "Windows-" + VERSION)
 DIST_NAME = "VocabApp-%s-windows-x64" % VERSION
@@ -55,7 +56,7 @@ FORBIDDEN_SUFFIXES = (
     ".vbs", ".bat", ".lnk", ".zip", ".gz", ".tgz",
 )
 FORBIDDEN_NAMES = {
-    "progress.json", "_win.json", "vocab-app.lock", "startup.log", "debug.log",
+    "progress.json", "_win.json", "linguaclip.json", "vocab-app.lock", "startup.log", "debug.log",
     "vocab-card.png",
 }
 
@@ -69,11 +70,24 @@ USAGE = """背单词 V{version}（Windows x64 便携版）
      %LOCALAPPDATA%\\VocabAppWindows\\。
   4. 窗口大小和文字跟随 Windows 显示缩放，普通窗和紧凑窗均适用。
 
+学习安排
+  默认穿插学习新词与复习到期词。也可在设置里选择复习优先或新词优先。
+  选书时的「乱序」打乱新词顺序。上次没答出的词会标为「重考」，其余到期词标为「复习」。
+  每日新词不限。选择新词优先时，本书仍有新词就会优先出新词。
+
 复习规则
   刷词：不认识 / 模糊（费劲但想起）/ 认识。
   四选一：答对认识，选错或主动不知道均不认识。
-  每词独立排期，到期旧词优先；没有固定十级出库。
-  1.5.1 沿用 1.5.0 的学习记录格式。
+  复习方式由所有词书共用。更改设置后，已有到期时间不变，下次作答按新设置安排。
+  FSRS 自适应（默认）根据每个词的作答历史和实际间隔安排复习。
+  FSRS 采用默认权重和 90% 的目标保持率，不自动拟合个人参数。
+  简单等级从 10 分钟到 1、3、7、15、30、60、120 天。认识升一级，模糊保级，
+  不认识降两级并在 1 分钟后重考。未升级的词选模糊，5 分钟后再考。
+  新词第一次答错，1 分钟后到期重考。
+
+从 1.5.0 或 1.5.1 升级
+  关闭旧版，先备份原有 userdata\\ 文件夹，再复制到解压后新程序的同级目录。
+  可沿用已有词书、学习记录和复习计划。
 
 清空记录
   先关闭 VocabApp，再双击 ResetRecords.exe。它会先列出将要删除的文件，
@@ -95,7 +109,7 @@ USAGE = """背单词 V{version}（Windows x64 便携版）
 NOTICE = """第三方组件与许可提醒（请务必阅读）
 
 本发行包内含以下第三方运行库，它们各自保留原有许可：
-  * Python 3.12.0           PSF License
+  * Python {python_version}           PSF License
   * PyQt5 5.15.11           GNU GPL v3（或 Riverbank 商业许可）
   * Qt 5.15.2               GNU LGPL v3 / GPL v3（随 PyQt5 分发）
   * PyInstaller 6.16.0      GPL v2 + bootloader 例外条款
@@ -127,12 +141,24 @@ def fail(message):
 
 def check_environment():
     if "venv" not in sys.executable.replace("\\", "/"):
-        fail("请使用 .build\\venv\\Scripts\\python.exe 运行本脚本，避免污染现有 Anaconda。")
+        fail("请使用 .build\\dpi-venv\\Scripts\\python.exe 运行本脚本，避免污染现有 Anaconda。")
+    # Parse the version without importing Qt or touching the user's study profile.
+    with open(os.path.join(ROOT, "app", "main.py"), encoding="utf-8-sig") as source:
+        module = ast.parse(source.read())
+    versions = [node.value.value for node in module.body
+                if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                and any(isinstance(t, ast.Name) and t.id == "VERSION" for t in node.targets)]
+    if versions != [VERSION]:
+        fail("app/main.py 与发行包版本号不一致，应为 " + VERSION)
     try:
+        from importlib.metadata import version
         import PyInstaller  # noqa: F401
         from PyQt5.QtCore import QT_VERSION_STR, PYQT_VERSION_STR
+        fsrs_version = version("fsrs")
     except Exception as error:  # pragma: no cover - 构建期诊断
-        fail("构建环境缺少 PyInstaller/PyQt5：%s" % error)
+        fail("构建环境缺少 PyInstaller/PyQt5/fsrs：%s" % error)
+    if fsrs_version != "6.3.0":
+        fail("构建需要 fsrs 6.3.0，当前版本为 " + fsrs_version)
     print("构建环境：Python %s / PyQt5 %s / Qt %s / PyInstaller %s"
           % (sys.version.split()[0], PYQT_VERSION_STR, QT_VERSION_STR,
              __import__("PyInstaller").__version__))
@@ -200,6 +226,13 @@ def check_layout(source):
     for relative in REQUIRED:
         if not os.path.isfile(os.path.join(source, relative)):
             fail("构建产物缺少：" + relative)
+    from PyInstaller.archive.readers import CArchiveReader
+    exe = CArchiveReader(os.path.join(source, "VocabApp.exe"))
+    modules = exe.open_embedded_archive("PYZ.pyz").toc
+    missing = {"main", "scheduler", "study_queue", "study_plan", "reviews", "fsrs",
+               "linguaclip_book"}.difference(modules)
+    if missing:
+        fail("程序缺少运行模块：" + ", ".join(sorted(missing)))
     problems = []
     # 顶层只允许两个 exe、_internal 与两份说明文本；源码/脚本/文档/记录一律不许出现。
     top_level_exe = {"VocabApp.exe", "ResetRecords.exe"}
@@ -216,7 +249,7 @@ def check_layout(source):
             continue
         problems.append(name + "（多余文件）")
     # 编译运行库必须保留；只例外允许 Python 的 base_library.zip。
-    forbidden_dirs = {"docs", "scripts", "test", "tests", ".git", "__pycache__", "node_modules"}
+    forbidden_dirs = {"docs", "scripts", "test", "tests", ".git", "__pycache__", "node_modules", "userdata"}
     for base, dirs, files in os.walk(source):
         for name in dirs:
             full = os.path.join(base, name)
@@ -250,7 +283,7 @@ def stage_release():
     with open(os.path.join(target, "使用说明.txt"), "w", encoding="utf-8", newline="\r\n") as stream:
         stream.write(USAGE.format(version=VERSION))
     with open(os.path.join(target, "第三方组件与许可.txt"), "w", encoding="utf-8", newline="\r\n") as stream:
-        stream.write(NOTICE)
+        stream.write(NOTICE.format(python_version=sys.version.split()[0]))
         from importlib.metadata import distribution
         fsrs_dist = distribution("fsrs")
         for file in fsrs_dist.files:

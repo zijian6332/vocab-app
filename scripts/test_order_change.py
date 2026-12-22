@@ -227,7 +227,10 @@ class OrderChangeTests(unittest.TestCase):
                   "current": {"kind": "new", "key": "bravo"},
                   "held_current": {"kind": "new", "key": "charlie"}, "last_retry": "alpha",
                   "unknown": {"keep": [7, "queue"]}}
-        data = fixture(states={"alpha": alpha}, cursors={A: 1, B: 0}, study_records={A: record})
+        # 1.5.1 起，旧 pending 在生产队列会立即就绪。这里专测换序后首个新词，
+        # 因此显式选择新词优先，同时保留待重考记录验证换序不会遗失它。
+        data = fixture(states={"alpha": alpha}, cursors={A: 1, B: 0}, study_records={A: record},
+                       study_order="new_first")
         w = self.card(data)
         self.assertEqual(current(w), ("new", "bravo"))
         self.books_page(w)
@@ -277,7 +280,8 @@ class OrderChangeTests(unittest.TestCase):
     def test_due_learning_prioritizes_timestamp_then_book_order(self):
         states = {"alpha": sch.on_remember(None, self.clock[0] - 1500),
                   "delta": sch.on_remember(None, self.clock[0] - 601)}
-        w = self.card(fixture(states=states, orders={A: {"mode": "shuffle", "seed": 42}}))
+        w = self.card(fixture(states=states, orders={A: {"mode": "shuffle", "seed": 42}},
+                              study_order="review_first"))
         self.assertEqual(current(w), ("review", "alpha"))
         self.assertLess(states["alpha"]["due"], states["delta"]["due"])
         w.act("remember")
@@ -285,6 +289,25 @@ class OrderChangeTests(unittest.TestCase):
         self.assertEqual(current(w), ("review", "delta"))
         self.assertEqual(w.study_record["new_count"], 0)
         self.assertEqual(w.study_record["cursor"], 0)
+
+    def test_default_plan_alternates_legacy_sequence_with_shuffled_new_and_labels(self):
+        states = {"alpha": sch.on_forget(None, self.clock[0] - 1000),
+                  "bravo": sch.on_forget(None, self.clock[0] - 900),
+                  "charlie": sch.on_remember(None, self.clock[0] - 601)}
+        data = fixture(states=states, orders={A: {"mode": "shuffle", "seed": 42}},
+                       study_records={A: {"pending": {"alpha": 5, "bravo": 6}}})
+        w = self.card(data)
+        self.assertEqual(w.study_engine.study_order, "mixed")
+        fresh = [k for k in shuffled(KEYS, 42) if k not in states]
+        for kind, key, label in (("review", "charlie", "复习"), ("new", fresh[0], "新词"),
+                                 ("retry", "alpha", "重考"), ("new", fresh[1], "新词"),
+                                 ("retry", "bravo", "重考"), ("new", fresh[2], "新词")):
+            self.assertEqual(current(w), (kind, key))
+            self.assertTrue(w.study_status.text().startswith(label), w.study_status.text())
+            w.act("remember")
+            self.assertTrue(w.study_status.text().startswith(label), w.study_status.text())
+            w._next()
+        self.assertEqual(w.study_engine.new_today(self.clock[0]), 3)
 
     def test_new_book_same_mode_resumes_its_saved_current_and_shared_states(self):
         record_a = {"cursor": 3, "new_count": 0, "pending": {},
@@ -364,7 +387,8 @@ class OrderChangeTests(unittest.TestCase):
         if mode == "shuffle":
             random.Random(data["orders"][bid]["seed"]).shuffle(expected)
         reference = StudyQueue(expected, copy.deepcopy(data["states"]),
-                               copy.deepcopy(data["study_records"].get(bid, {})), 4)
+                               copy.deepcopy(data["study_records"].get(bid, {})), 4,
+                               memory_mode="fsrs", study_order="mixed")
         w = self.card(data)
         self.assertEqual([x["w"] for x in w.queue_words], [x["w"] for x in expected])
         trace = []

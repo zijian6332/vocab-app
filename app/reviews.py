@@ -80,7 +80,7 @@ def _find(log, review_id):
                  if event['review_id'] == review_id and event['effective']), None)
 
 
-def _apply(engine, item, request, log):
+def _apply(engine, item, request, log, original_plan=None):
     key = request['word_key']
     if key != item['w']['w'] or request['presentation_id'] != item.get('presentation_id'):
         raise ValueError('回答不属于当前题目')
@@ -89,15 +89,28 @@ def _apply(engine, item, request, log):
         raise ValueError('单词状态已更新，请重新取题')
     before = deepcopy(engine.states.get(key))
     queue_before = deepcopy(engine.record)
-    after = engine.answer(item, request['ui_feedback'], sch.utc(request['answered_at']))
+    mode = request.get('memory_mode', engine.memory_mode)
+    # A correction must replay the original plan even after a preference change.
+    model = engine.scheduler or sch.MODEL
+    if original_plan:
+        model = sch.configured_model(original_plan['retention'], original_plan.get('parameters'))
+    after = engine.answer(item, request['ui_feedback'], sch.utc(request['answered_at']),
+                          memory_mode=mode, scheduler=model)
     applied = bool(after.get('fsrs_card'))
     event = dict(request, request=deepcopy(request), effective=True, supersedes=None,
                  feedback_contract_version=CONTRACT_VERSION,
                  scheduler_rating=rating_for(request).name if applied else None,
-                 scheduler_applied=applied, scheduler_version=sch.SCHEDULER_VERSION,
-                 parameter_version=sch.PARAMETER_VERSION,
+                 scheduler_applied=applied,
+                 scheduler_version='simple-v1' if mode == 'simple' else sch.SCHEDULER_VERSION,
+                 parameter_version='ladder-v1' if mode == 'simple' else sch.parameter_version(model),
                  state_before=before, state_after=deepcopy(after),
                  queue_before=queue_before, queue_after=deepcopy(engine.record))
+    if mode is not None:
+        event['memory_mode'] = mode
+        plan = {'retention': round(model.desired_retention * 100)}
+        if model.parameters != sch.MODEL.parameters:
+            plan['parameters'] = list(model.parameters)
+        event['fsrs_plan'] = plan
     log.append(event)
     return event
 
@@ -140,10 +153,12 @@ def correct_review(progress, engine, review_id, save):
         engine.record.update(deepcopy(original['queue_before']))
         item = engine._item(key, engine.record['current']['kind'])
         request = dict(original['request'], ui_feedback='unknown', response_source='correction')
+        if 'memory_mode' in original:
+            request['memory_mode'] = original['memory_mode']
         request = validate_input(request)
         position = log.index(original)
         log[position] = dict(original, effective=False)
-        revised = _apply(engine, item, request, log)
+        revised = _apply(engine, item, request, log, original.get('fsrs_plan'))
         revised['supersedes'] = position
         revised['corrected_at'] = sch.utc().isoformat()
         return revised

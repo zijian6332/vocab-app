@@ -214,7 +214,8 @@ QPushButton#chip {
     background: %(chip_bg)s; color: %(chip_fg)s; border-radius: 13px;
     padding: 6px 12px; font-size: 13px;
 }
-QPushButton#chip:hover { background: %(chip_hover)s; color: %(fg_word)s; }
+QPushButton#chip:disabled { background: transparent; color: %(muted)s; border: 1px solid %(border)s; }
+QPushButton#chip:hover:enabled { background: %(chip_hover)s; color: %(fg_word)s; }
 QPushButton#chip[on="1"] { background: %(chip_sel)s; color: %(chip_sel_fg)s; }
 QPushButton#row {
     background: transparent; color: %(fg_mean)s; text-align: left;

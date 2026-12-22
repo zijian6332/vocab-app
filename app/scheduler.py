@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Offline FSRS adapter. All operations return copies; new failures stay unscheduled."""
+"""Two review schedules sharing one answer history and one next due date."""
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import math
 import time
 from fsrs import Card, Scheduler, Rating, State
@@ -10,8 +10,27 @@ SCHEMA = 3
 SCHEDULER_VERSION = "py-fsrs-6.3.0/FSRS-6"
 PARAMETER_VERSION = "default-0.90-no-fuzz-v1"
 MODEL = Scheduler(desired_retention=0.90, enable_fuzzing=False)
+MEMORY_MODES = ("fsrs", "simple")
+SIMPLE_STEPS = (600, *(days * 86400 for days in (1, 3, 7, 15, 30, 60, 120)))
 DONE = ("retired", "mastered", "learning", "known", "fsrs_active")
 _TERMINAL = ("retired", "mastered", "known", "suspended", "excluded")
+
+
+def configured_model(retention=90, parameters=None):
+    if parameters is None and retention == 90:
+        return MODEL
+    return Scheduler(parameters=MODEL.parameters if parameters is None else parameters,
+                     desired_retention=retention / 100, enable_fuzzing=False)
+
+
+def parameter_version(model):
+    model = model or MODEL
+    if model.parameters == MODEL.parameters:
+        name = "default"
+    else:
+        import hashlib
+        name = "personal-" + hashlib.sha256(repr(model.parameters).encode()).hexdigest()[:12]
+    return f"{name}-{model.desired_retention:.2f}-no-fuzz-v1"
 
 
 def utc(now=None):
@@ -49,6 +68,9 @@ def _is_learning(st):
 def validate_state(st):
     if not isinstance(st, dict):
         raise ValueError("逐词记忆状态必须为对象")
+    if "simple_level" in st and (type(st["simple_level"]) is not int
+                                 or not 0 <= st["simple_level"] <= len(SIMPLE_STEPS)):
+        raise ValueError("简单等级超出范围")
     if st.get("fsrs_card"):
         card = Card.from_dict(st["fsrs_card"])
         if (not _is_learning(st) and st.get("st") not in _TERMINAL):
@@ -77,7 +99,28 @@ def migrate_states(states, legacy=False):
     return {key: migrate_state(value, legacy) for key, value in states.items()}
 
 
-def apply_rating(st, rating, now=None):
+def _level_before(st, card):
+    if "simple_level" in st:
+        return st["simple_level"]
+    if card is None or card.state != State.Review:
+        return 0
+    # A pre-switch version has no ladder. Start at the last completed interval.
+    interval = (card.due - card.last_review).total_seconds()
+    return sum(step <= interval for step in SIMPLE_STEPS)
+
+
+def _simple_step(level, rating):
+    if rating == Rating.Again:
+        return max(0, level - 2), 60
+    if rating == Rating.Hard:
+        return level, SIMPLE_STEPS[level - 1] if level else 300
+    level = min(level + 1, len(SIMPLE_STEPS))
+    return level, SIMPLE_STEPS[level - 1]
+
+
+def apply_rating(st, rating, now=None, *, memory_mode=None, scheduler=None):
+    if memory_mode is not None and memory_mode not in MEMORY_MODES:
+        raise ValueError("无效的复习方式")
     moment = utc(now)
     out = migrate_state(st)
     if out.get("st") in _TERMINAL:
@@ -96,11 +139,18 @@ def apply_rating(st, rating, now=None):
         out["streak"] = out.get("streak", 0) + 1
     else:
         out["streak"] = 0
-    if card is None and rating == Rating.Again:
+    # Older queue clients without a mode still manage their own new-word retries.
+    if card is None and rating == Rating.Again and memory_mode is None:
         return out, None
+    level, delay = _simple_step(_level_before(out, card), rating)
     if card is None:
         card = Card(due=moment)
-    card, log = MODEL.review_card(card, rating, review_datetime=moment)
+    # Keep both histories current. Only the selected rule sets the next due date.
+    card, log = (scheduler or MODEL).review_card(card, rating, review_datetime=moment)
+    if memory_mode is not None:
+        out.update(simple_level=level, memory_mode=memory_mode)
+    if memory_mode == "simple":
+        card.due = moment + timedelta(seconds=delay)
     out.update(st="fsrs_active", lv=1, due=card.due.timestamp(), fsrs_card=card.to_dict())
     return out, log.to_dict()
 
@@ -123,16 +173,19 @@ def on_retire(st):
     return out
 
 
-def review_items(words, states, now=None):
+def review_items(words, states, now=None, *, memory_mode=None, scheduler=None):
     moment = utc(now)
     items = []
     for idx, word in enumerate(words):
         st = states.get(word["w"])
         if _is_learning(st) and st["due"] <= moment.timestamp():
+            if memory_mode == "simple":
+                items.append(((st["due"], idx), {"kind": "review", "w": word, "st": st, "idx": idx}))
+                continue
             card = Card.from_dict(st["fsrs_card"])
             # Short learning/relearning steps precede ordinary overdue reviews.
             priority = (0, st["due"], idx) if card.state != State.Review else (
-                1, MODEL.get_card_retrievability(card, current_datetime=moment), idx)
+                1, (scheduler or MODEL).get_card_retrievability(card, current_datetime=moment), idx)
             items.append((priority, {"kind": "review", "w": word, "st": st, "idx": idx}))
     return [item for _, item in sorted(items, key=lambda entry: entry[0])]
 

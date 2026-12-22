@@ -9,6 +9,7 @@ pending 将词 key 映射到再次出现时所需的首次新词回答总数；c
 额外 held_current（同样的结构或 None）保存被到期复习挂起的未答词；
 last_retry（词 key 或 None）兼容保留；书末不会绕过 pending 的计数目标。
 """
+from datetime import date
 import time
 from uuid import uuid4
 
@@ -19,6 +20,7 @@ except ImportError:
 
 
 _KINDS = ("new", "retry", "review")
+STUDY_ORDERS = ("mixed", "review_first", "new_first")
 
 
 def _count(value, default=0):
@@ -39,11 +41,14 @@ def _has_answer(st):
 
 
 class StudyQueue:
-    """到期旧词优先；未答 new/retry 用 held_current 挂起后再恢复。
+    """词序只决定新词内部的顺序；study_order 决定何时引入下一个新词。
 
-    新词忘记后隔 retry_gap 个「首次新词回答」重考（不是隔任意题数）。
+    应用按时间重考，未指定复习方式的旧调用保留 retry_gap 计数行为。
     等级、due、seen 和 lapse 的变化全部交给 scheduler，retry 仍然使用
     lv=0 的新词状态。
+
+    应用传入共享 review_log，以有效作答计算跨词书的新词数。直接调用
+    answer 且未使用日志的独立队列只在本书 record 内计数。0 表示不限。
 
     known 是仅跳过无显式状态词的预测；excluded 是调用方已规范化的
     学校词 key 集合，暂停所有题型但不删除记忆或 pending。清空/替换
@@ -51,7 +56,20 @@ class StudyQueue:
     """
 
     def __init__(self, words, states, record, retry_gap=4, known=None,
-                 excluded=None):
+                 excluded=None, memory_mode=None, *, study_order="review_first",
+                 daily_limit=0, review_log=None, scheduler=None):
+        if memory_mode is not None and memory_mode not in sch.MEMORY_MODES:
+            raise ValueError("无效的复习方式")
+        self.memory_mode = memory_mode
+        if study_order not in STUDY_ORDERS:
+            raise ValueError("无效的学习顺序")
+        if type(daily_limit) is not int or daily_limit < 0:
+            raise ValueError("每日新词上限应为非负整数")
+        self.study_order = study_order
+        self.daily_limit = daily_limit
+        self.review_log = review_log
+        self._today_cache = None
+        self.scheduler = scheduler
         if not isinstance(states, dict) or not isinstance(record, dict):
             raise TypeError("states and record must be shared dictionaries")
         gap = int(retry_gap)
@@ -92,6 +110,46 @@ class StudyQueue:
     def _skip_known(self, key, st):
         # Prediction is explicitly opt-in and never overrides scheduler records.
         return key in self.known and not st and key not in self.record["pending"]
+
+    def new_today(self, now=None):
+        """按本地自然日统计真正首次作答的词，改判、撤销以有效日志为准。"""
+        today = date.fromtimestamp(sch._now(now))
+        log = self.review_log
+        if log is None:
+            daily = self.record.get("daily_new_status", {})
+            return _count(daily.get("count")) if daily.get("day") == today.isoformat() else 0
+        # 提交追加日志，改判替换原项再追加，撤销只替换最后一条有效记录。
+        # 保留对象引用而非 review_id，改判沿用旧 ID，连续撤销也可能不改变长度。
+        last = next((row for row in reversed(log) if row.get("effective")), None)
+        if self._today_cache is not None:
+            day, size, previous, count = self._today_cache
+            if today == day and size == len(log) and previous is last:
+                return count
+        keys = set()
+        for event in log:
+            if not event.get("effective"):
+                continue
+            before = event.get("queue_before")
+            current = before.get("current") if isinstance(before, dict) else None
+            key = event.get("word_key")
+            if (not isinstance(current, dict) or current.get("kind") != "new"
+                    or not isinstance(key, str) or not key or event.get("answered_at") is None):
+                continue
+            try:
+                answered = date.fromtimestamp(sch._now(event["answered_at"]))
+            except (ValueError, TypeError, OSError, OverflowError):
+                continue
+            if answered == today:
+                keys.add(key)
+        self._today_cache = today, len(log), last, len(keys)
+        return len(keys)
+
+    def limit_reached(self, now=None):
+        return self.daily_limit > 0 and self.new_today(now) >= self.daily_limit
+
+    def blocked_by_limit(self, now=None):
+        """区分有新词待明日解锁和本书已无新词；不移动游标。"""
+        return self.limit_reached(now) and self._next_new() is not None
 
     def _sync_pending(self):
         pending = self.record["pending"]
@@ -182,8 +240,7 @@ class StudyQueue:
                 self.record["pending"].setdefault(key, self.record["new_count"])
                 kind = "retry"
                 target = self.record["pending"][key]
-                if not _valid_target(target) or target > self.record["new_count"]:
-                    # Unknown deadlines and saved items cannot bypass the target.
+                if not self._retry_ready(target):
                     self._park_policy_current()
                     return None
             return self._select(key, kind,
@@ -192,12 +249,22 @@ class StudyQueue:
         self.record["current"] = None
         return None
 
+    def _retry_ready(self, target):
+        return _valid_target(target) and (self.memory_mode is not None
+                                          or target <= self.record["new_count"])
+
     def _pending_order(self):
         # key 不在当前词书中时保留记录，但绝不加入本书队列。
         return sorted((target, self._indices[key], key)
                       for key, target in self.record["pending"].items()
                       if key in self._indices and key not in self.excluded
                       and _valid_target(target) and sch._is_new(self.states.get(key)))
+
+    def _fresh(self, key):
+        st = self.states.get(key)
+        return (key in self._indices and key not in self.excluded
+                and sch._is_new(st) and not _has_answer(st)
+                and key not in self.record["pending"] and not self._skip_known(key, st))
 
     def _next_new(self):
         n, start = len(self.words), self.cursor
@@ -206,11 +273,23 @@ class StudyQueue:
             for idx in indices:
                 w = self.words[idx]
                 key = w["w"]
-                st = self.states.get(key)
-                if (key not in self.excluded and sch._is_new(st)
-                        and key not in self.record["pending"]
-                        and not self._skip_known(key, st)):
+                if self._fresh(key):
                     return key, idx
+        return None
+
+    def _prefer_new(self):
+        """新词优先时也要先恢复被复习、学校词设置或每日上限挂起的原题。"""
+        held = self.record.get("held_current")
+        for saved in [held, *self.record.get("policy_held", [])]:
+            if not saved or saved.get("kind") != "new":
+                continue
+            key = self._current_key(saved)
+            if self._fresh(key):
+                return self._select(key, "new", resume=saved is not held or saved.get("resume"))
+        candidate = self._next_new()
+        if candidate is not None:
+            key, self.cursor = candidate
+            return self._select(key, "new")
         return None
 
     def _park_policy_current(self):
@@ -253,12 +332,14 @@ class StudyQueue:
         return None
 
     def _reviews(self, now):
-        return [item for item in sch.review_items(self.words, self.states, now)
+        return [item for item in sch.review_items(self.words, self.states, now,
+                                                 memory_mode=self.memory_mode,
+                                                 scheduler=self.scheduler)
                 if item["w"]["w"] not in self.excluded]
 
     def next(self, now=None):
-        """取一题并保存 current；到期旧词优先，新词重试严格按计数间隔。"""
-        now = time.time() if now is None else now
+        """选择下一题；混合模式只在答题成功后轮换，预览或重启不会消耗机会。"""
+        now = sch._now(now)
         held = self.record.get("held_current")
         if isinstance(held, dict) and self._current_key(held) in self.excluded:
             # Free the single review-interruption slot without losing its metadata.
@@ -270,6 +351,19 @@ class StudyQueue:
         current = self._reuse_current(now)
         if current is not None and current["kind"] == "review":
             return current
+
+        allow_new = not self.limit_reached(now)
+        if current is not None and current["kind"] == "new" and not allow_new:
+            # E.g. another book used today's last slot. Restore this exact card tomorrow.
+            self._hold_current()
+            current = None
+        if self.study_order != "review_first" and current is not None:
+            return current
+        if allow_new and (self.study_order == "new_first" or
+                          (self.study_order == "mixed" and self.record.get("mix_new_next"))):
+            item = self._prefer_new()
+            if item is not None:
+                return item
 
         reviews = self._reviews(now)
         if reviews:
@@ -283,12 +377,15 @@ class StudyQueue:
             return current
         # Ready retries also beat saved fresh items; suspend rather than lose them.
         pending = self._pending_order()
-        if pending and pending[0][0] <= self.record["new_count"]:
+        # Legacy mistakes can be retried even if the book has no fresh words left.
+        if pending and self._retry_ready(pending[0][0]):
             if current is not None:
                 self._hold_current()
             return self._select(pending[0][2], "retry")
         if current is not None:
             return current
+        if not allow_new:
+            return None
         held = self.record.get("held_current")
         self.record["held_current"] = None
         if held is not None:
@@ -309,7 +406,7 @@ class StudyQueue:
         self.cursor = len(self.words)
         return None
 
-    def answer(self, item, feedback, now=None):
+    def answer(self, item, feedback, now=None, *, memory_mode=None, scheduler=None):
         """回答 next 返回的当前词，写 states，清 current，返回新状态。
 
         拒绝已回答或其它题的 stale item，避免重复计数；使用 states 中最新
@@ -335,12 +432,22 @@ class StudyQueue:
         first_new = (kind == "new" and sch._is_new(before) and not _has_answer(before)
                      and key not in self.record["pending"])
         before = before or sch.new_state(now)
-        after = {"known": sch.on_remember, "fuzzy": sch.on_fuzzy,
-                 "unknown": sch.on_forget}[feedback](before, now)
+        rating = {"known": sch.Rating.Good, "fuzzy": sch.Rating.Hard,
+                  "unknown": sch.Rating.Again}[feedback]
+        after, _ = sch.apply_rating(before, rating, now,
+                                    memory_mode=memory_mode or self.memory_mode,
+                                    scheduler=scheduler or self.scheduler)
         self.states[key] = after
 
+        if self.study_order == "mixed" and not first_new:
+            self.record["mix_new_next"] = True
+        else:
+            self.record.pop("mix_new_next", None)
         if first_new:
             self.record["new_count"] += 1
+            if self.review_log is None and self.daily_limit:
+                self.record["daily_new_status"] = {"day": date.fromtimestamp(now).isoformat(),
+                                                   "count": self.new_today(now) + 1}
         if sch._is_new(after):
             self.record["pending"][key] = self.record["new_count"] + self.retry_gap
         else:

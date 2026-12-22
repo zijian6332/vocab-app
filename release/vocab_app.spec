@@ -23,7 +23,7 @@ RUNTIME_ASSETS = ("vocab-card.svg", "vocab-card.ico")
 datas = [(os.path.join(ROOT, "data", name), "data") for name in RUNTIME_DATA]
 datas += [(os.path.join(ROOT, "assets", name), "assets") for name in RUNTIME_ASSETS]
 
-HIDDEN = ["main", "paths", "storage", "books", "level_meanings", "app_icon", "windowing", "catalog"]
+HIDDEN = ["main", "paths", "storage", "books", "level_meanings", "app_icon", "windowing", "catalog", "study_plan"]
 EXCLUDES = [
     "tkinter", "unittest", "pydoc", "doctest", "test", "lib2to3",
     "fsrs.optimizer", "torch", "numpy", "pandas", "matplotlib", "scipy", "PIL",

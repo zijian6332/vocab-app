@@ -39,20 +39,20 @@ def data(mode='brush'):
 with Sandbox(m, 'fsrs-ui') as sb:
     suite = fixture.Suite(sb)
     with suite.fixture_scope(), patch.object(QMessageBox, 'critical') as error:
-        for action, rating in [('forget', None), ('fuzzy', 'Hard'), ('remember', 'Good')]:
+        for action, rating in [('forget', 'Again'), ('fuzzy', 'Hard'), ('remember', 'Good')]:
             w = suite.card(data())
             key = w.queue[w.qi]['w']['w']
             button = {'forget': w.btn_forget, 'fuzzy': w.btn_fuzzy, 'remember': w.btn_remember}[action]
             QTest.mouseClick(button, Qt.LeftButton)
             check(w.mode == 'back', 'button opens back')
             check(w.progress['review_log'][-1]['scheduler_rating'] == rating, 'real button rating')
-            check(w.states[key]['due'] is not None if rating else w.states[key]['due'] is None, 'admission')
+            check(w.states[key]['due'] is not None, 'all answers have a due date')
             count = len(w.progress['review_log'])
             w.act(action)
             check(len(w.progress['review_log']) == count, 'back prevents duplicate')
-            if rating:
+            if action != 'forget':
                 QTest.keyClick(w.btn_min, Qt.Key_Space)
-                check(w.states[key]['fsrs_card'] is None, 'correction removes new card')
+                check(w.progress['review_log'][-1]['scheduler_rating'] == 'Again', 'correction schedules retry')
                 check(w.progress['review_log'][-1]['ui_feedback'] == 'unknown', 'correction logged')
                 check(sum(e['effective'] for e in w.progress['review_log']) == 1, 'one effective correction')
             w.undo()
@@ -78,6 +78,32 @@ with Sandbox(m, 'fsrs-ui') as sb:
               'failed correction restores original effective Hard')
         check(w.mode == 'back', 'failed correction retains back')
         error.reset_mock()
+
+        w = suite.card(data())
+        key = w.queue[w.qi]['w']['w']
+        w.open_settings()
+        app.processEvents()
+        check(w.study_mode_chips['brush'].y() < w.memory_chips['simple'].y()
+              < next(iter(w.school_chips.values())).y(), 'memory options follow study mode')
+        check(not hasattr(w, 'memory_hint'), 'no extra description under memory options')
+        w.memory_chips['simple'].click()
+        w.close_settings()
+        check(w.study_engine.memory_mode == 'simple', 'mode applies to current question')
+        w.act('remember')
+        state = deepcopy(w.states[key])
+        check(state['simple_level'] == 1 and '10 分钟后' in w.study_status.text(), 'simple interval shown')
+        suite.close()
+        w = suite.card(restart=True)
+        check(w.study_engine.memory_mode == 'simple', 'mode survives restart')
+        w.open_settings()
+        with patch.object(w, 'save', side_effect=storage.StorageError('injected')):
+            w.memory_chips['fsrs'].click()
+        check(w.study_engine.memory_mode == 'simple', 'failed preference save rolls back')
+        error.reset_mock()
+        w.memory_chips['fsrs'].click()
+        check(w.study_engine.memory_mode == 'fsrs' and w.states[key] == state,
+              'switch preserves existing due date and both histories')
+        w.close_settings()
 
         for result in ('right', 'wrong', 'unknown'):
             w = suite.card(data('choice'))

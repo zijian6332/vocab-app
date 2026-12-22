@@ -111,6 +111,11 @@ def memory_info(key, states, known=None, predicted=None):
     state = states.get(key) or {}
     status = state.get("st")
     if status == "fsrs_active" and state.get("fsrs_card"):
+        if state.get("seen") and state.get("seen") == state.get("streak"):
+            return "unlearned", 0, "待重学"
+        if state.get("memory_mode") == "simple":
+            level = state.get("simple_level", 0)
+            return "known", level, "第 %d 级" % level if level else "学习中"
         stage = state["fsrs_card"].get("state")
         return "known", None, {1: "学习中", 2: "复习中", 3: "重学中"}.get(stage, "已学习")
     if status in ("suspended", "excluded"):

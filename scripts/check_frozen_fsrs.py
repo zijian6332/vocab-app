@@ -12,7 +12,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE = Path(sys.argv[1]).resolve()
-VERSION = sys.argv[2] if len(sys.argv) > 2 else '1.5.0'
+VERSION = sys.argv[2] if len(sys.argv) > 2 else '1.5.2'
+HAS_STUDY_SETTINGS = tuple(map(int, VERSION.split('.'))) >= (1, 5, 2)
 assert EXE.is_file() and (EXE.parent / '_internal' / 'python312.dll').is_file()
 test_root = ROOT / '.build' / 'frozen-tests'
 test_root.mkdir(exist_ok=True)
@@ -69,21 +70,37 @@ def window(pid):
 
 
 def key(hwnd, code):
-    user32.PostMessageW(hwnd, 0x0100, code, 1)
-    user32.PostMessageW(hwnd, 0x0101, code, 0xC0000001)
+    # Wait for Qt to finish initial focus changes before posting native keys.
+    time.sleep(0.5)
+    scan = user32.MapVirtualKeyW(code, 0) << 16
+    assert user32.PostMessageW(hwnd, 0x0100, code, 1 | scan)
+    assert user32.PostMessageW(hwnd, 0x0101, code, 0xC0000001 | scan)
 
 
 process = None
 try:
     for mode in ('brush', 'choice'):
-        progress_path.write_text(json.dumps(dict(memory_schema=3, states={}, study_records={},
+        fixture = dict(memory_schema=3, states={}, study_records={},
             book='cet6-all', book_confirmed=True, welcome_done=True, quiz_declined=True,
             study_mode=mode, orders={'cet6-all': {'mode': 'seq', 'seed': 42}},
-            _v142_test_reset=1)), encoding='utf-8')
+            _v142_test_reset=1)
+        if HAS_STUDY_SETTINGS:
+            # Exercise both a 1.5.1 profile and an explicitly configured 1.5.2 profile.
+            expected = dict(study_order='mixed', daily_limit=0, retention=90)
+            if mode == 'brush':
+                fixture['app_version'] = '1.5.1'
+            else:
+                expected.update(study_order='review_first')
+                fixture.update(study_order='review_first', daily_limit=1, retention=94)
+        progress_path.write_text(json.dumps(fixture), encoding='utf-8')
         process = subprocess.Popen([str(EXE), '--nottest'], cwd=str(EXE.parent), env=env,
                                    creationflags=subprocess.CREATE_NO_WINDOW)
         hwnd = wait_for(lambda: window(process.pid))
         wait_for(lambda: read().get('app_version') == VERSION)
+        if HAS_STUDY_SETTINGS:
+            initial = read()
+            assert all(initial.get(k) == v for k, v in expected.items())
+            assert initial.get("fsrs_parameters") is None
         if mode == 'brush':
             key(hwnd, ord('M'))
             wait_for(lambda: read().get('review_log'))
@@ -98,7 +115,8 @@ try:
             assert p['review_log'][0]['ui_feedback'] == 'unknown'
             assert p['review_log'][0]['observed_correctness'] == 'not_observed'
             assert p['review_log'][0]['chosen_index'] is None
-            assert not p['review_log'][0]['scheduler_applied']
+            assert p['review_log'][0]['scheduler_applied']
+            assert p['review_log'][0]['scheduler_rating'] == 'Again'
         user32.PostMessageW(hwnd, 0x0010, 0, 0)
         assert process.wait(timeout=10) == 0
         process = None
@@ -110,6 +128,9 @@ try:
         wait_for(lambda: read().get('app_version') == VERSION)
         assert read()['states'] == before['states']
         assert read()['review_log'] == before['review_log']
+        if HAS_STUDY_SETTINGS:
+            restored = read()
+            assert all(restored.get(k) == v for k, v in expected.items())
         user32.PostMessageW(hwnd, 0x0010, 0, 0)
         assert process.wait(timeout=10) == 0
         process = None

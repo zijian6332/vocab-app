@@ -30,6 +30,23 @@ class SchedulerTests(unittest.TestCase):
                 self.assertEqual(before['revision'] + 1, state['revision'])
                 self.assertIsNotNone(log)
 
+    def test_retention_changes_review_intervals_without_changing_first_step(self):
+        results = []
+        for target in (70, 90, 95, 99):
+            scheduler = sch.configured_model(target)
+            now = 1700000000
+            first, _ = sch.apply_rating(None, Rating.Good, now, memory_mode="fsrs", scheduler=scheduler)
+            self.assertEqual(first["due"], now + 600)
+            before = deepcopy(first)
+            later, _ = sch.apply_rating(first, Rating.Good, first["due"], memory_mode="fsrs",
+                                        scheduler=scheduler)
+            self.assertEqual(before, first)
+            results.append(later["due"] - first["due"])
+        self.assertEqual(results, sorted(results, reverse=True))
+        self.assertGreater(results[0], results[1])
+        self.assertGreater(results[1], results[-1])
+        self.assertEqual(sch.MODEL.desired_retention, .9)
+
     def test_new_failure_no_card_and_hard_admission(self):
         state, log = sch.apply_rating(None, Rating.Again, 0)
         self.assertTrue(sch._is_new(state))
