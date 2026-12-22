@@ -27,6 +27,7 @@ STORAGE_ROOT = None if paths.is_frozen() else ROOT
 import scheduler as sch
 import reviews
 import study_plan
+import fsrs_auto
 from uuid import uuid4
 import vocabulary_test as vt
 import assessment_history as assessment_history
@@ -55,7 +56,7 @@ LEGACY_PROGRESS_PATHS = tuple(os.path.join(directory, "progress.json")
                               for directory in storage.legacy_dirs(STORAGE_ROOT))
 LEGACY_WIN_PATHS = tuple(os.path.join(directory, "_win.json")
                          for directory in storage.legacy_dirs(STORAGE_ROOT))
-VERSION = "1.5.2"
+VERSION = "1.5.3"
 DEFAULTS_JOURNAL = "_v136_defaults_pending"
 RESET_PREF_KEYS = ("theme", "study_mode", "memory_mode", "keybindings", "school_knowledge", *study_plan.DEFAULTS)
 LEGACY_RESET_PREF_KEYS = (*RESET_PREF_KEYS, "retry_gap", "learning_policy")
@@ -463,6 +464,7 @@ class Card(QWidget):
         self.storage_notices = []
         self.clip_book = ClipBook(os.path.dirname(PROGRESS_PATH))
         self.progress = self._load_progress()
+        self.auto_fit = fsrs_auto.AutoFit(self)
         self.states = self.progress.setdefault("states", {})
         self.cursors = self.progress.setdefault("cursors", {})
         self.orders = self.progress.setdefault("orders", {})
@@ -574,6 +576,7 @@ class Card(QWidget):
         self._ready_for_close = True
         self._apply_scaling()
         self._due_timer.start()
+        self.auto_fit.request()
         self.show()
 
     # ---------- 数据 ----------
@@ -899,7 +902,7 @@ class Card(QWidget):
                                       memory_mode=self.progress["memory_mode"],
                                       study_order=self.progress["study_order"],
                                       review_log=self.progress["review_log"],
-                                      scheduler=sch.MODEL,
+                                      scheduler=self.auto_fit.model,
                                       excluded=school.words(school.normalize(self.progress.get("school_knowledge"))))
         self.cursor = self.study_engine.cursor
 
@@ -2058,6 +2061,7 @@ class Card(QWidget):
             self.study_engine.retry_gap = 4
             self.study_engine.memory_mode = self.progress["memory_mode"]
             self.study_engine.study_order = self.progress["study_order"]
+        self.auto_fit.request()
 
     def _apply_preference_ui(self, changed=None):
         changed = None if changed is None else frozenset(changed)
@@ -2796,6 +2800,7 @@ class Card(QWidget):
             return
         self._closed = True
         self._closing = False
+        self.auto_fit.stop()
         self.fade.stop()
         if self.catalog.level_dialog is not None:
             self.catalog.level_dialog.close()
@@ -2990,7 +2995,7 @@ class Card(QWidget):
     def _save_review(self):
         self.cursor = self.study_engine.cursor
         self.cursors[self.book_id] = self.cursor
-        self.save()
+        self.auto_fit.save_review()
 
     def _answer_current(self, feedback, chosen=None, correct=None):
         if not self._can_act():

@@ -35,7 +35,7 @@ EXCLUDES = [
 gui = Analysis(
     [os.path.join(APP, "launcher.py")],
     pathex=[APP],
-    binaries=[],
+    binaries=[(os.path.join(ROOT, ".build", "fsrs-fit-target", "release", "fsrs_fit.exe"), ".")],
     datas=datas,
     hiddenimports=HIDDEN,
     hookspath=[],

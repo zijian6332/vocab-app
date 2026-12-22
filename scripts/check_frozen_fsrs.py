@@ -12,7 +12,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE = Path(sys.argv[1]).resolve()
-VERSION = sys.argv[2] if len(sys.argv) > 2 else '1.5.2'
+VERSION = sys.argv[2] if len(sys.argv) > 2 else '1.5.3'
 HAS_STUDY_SETTINGS = tuple(map(int, VERSION.split('.'))) >= (1, 5, 2)
 assert EXE.is_file() and (EXE.parent / '_internal' / 'python312.dll').is_file()
 test_root = ROOT / '.build' / 'frozen-tests'
@@ -135,6 +135,36 @@ try:
         assert process.wait(timeout=10) == 0
         process = None
         print('BUNDLED_EXE', mode, 'restart passed', flush=True)
+    if tuple(map(int, VERSION.split('.'))) >= (1, 5, 3):
+        from fsrs_fixture import history, REFERENCE
+        assert (EXE.parent / '_internal' / 'fsrs_fit.exe').is_file()
+        for initial in (True, False):
+            fixture = dict(memory_schema=3, states={}, study_records={}, review_log=history(initial=initial),
+                           book='cet6-all', book_confirmed=True, study_mode='brush', memory_mode='fsrs',
+                           quiz_declined=True, welcome_done=True, _v142_test_reset=1)
+            progress_path.write_text(json.dumps(fixture), encoding='utf-8')
+            process = subprocess.Popen([str(EXE), '--nottest'], cwd=str(EXE.parent), env=env,
+                                       creationflags=subprocess.CREATE_NO_WINDOW)
+            hwnd = wait_for(lambda: window(process.pid))
+            wait_for(lambda: read().get('app_version') == VERSION)
+            if initial:
+                time.sleep(2.5)
+                assert 'fsrs_auto' not in read()
+            else:
+                fit = wait_for(lambda: read().get('fsrs_auto'))
+                assert fit['status'] == 'optimized' and fit['samples'] == 300
+                assert len(fit['parameters']) == 21
+                assert max(abs(x-y) for x,y in zip(fit['parameters'], REFERENCE)) < 1e-5
+            assert not read()['states'] and read()['review_log'] == fixture['review_log']
+            key(hwnd, ord('M'))
+            wait_for(lambda: len(read().get('review_log', [])) > len(fixture['review_log']))
+            plan = read()['review_log'][-1]['fsrs_plan']
+            assert plan['retention'] == 90
+            assert plan.get('parameters') == (None if initial else fit['parameters'])
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)
+            assert process.wait(timeout=10) == 0
+            process = None
+            print('BUNDLED_EXE auto FSRS', 'default' if initial else '21 weights', 'passed', flush=True)
     print('Frozen profile:', profile, flush=True)
 finally:
     if process is not None and process.poll() is None:

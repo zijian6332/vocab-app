@@ -5,9 +5,9 @@
     .build\\dpi-venv\\Scripts\\python.exe -B release\\build_windows.py
 
 产物：
-    vocab-app-releases\\Windows-1.5.2\\VocabApp-1.5.2-windows-x64\\
-    vocab-app-releases\\Windows-1.5.2\\VocabApp-1.5.2-windows-x64.zip
-    vocab-app-releases\\Windows-1.5.2\\SHA256SUMS-v1.5.2.txt
+    vocab-app-releases\\Windows-1.5.3\\VocabApp-1.5.3-windows-x64\\
+    vocab-app-releases\\Windows-1.5.3\\VocabApp-1.5.3-windows-x64.zip
+    vocab-app-releases\\Windows-1.5.3\\SHA256SUMS-v1.5.3.txt
 
 约束：
 * 运行资产只按白名单复制，绝不整目录打包；个人记录、恢复文件、日志、
@@ -24,8 +24,8 @@ import tempfile
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = "1.5.2"
-BUILD_ID = VERSION + "-windows-defaults"
+VERSION = "1.5.3"
+BUILD_ID = VERSION + "-windows"
 RELEASE_PARENT = os.path.join(ROOT, "vocab-app-releases")
 RELEASE_ROOT = os.path.join(RELEASE_PARENT, "Windows-" + VERSION)
 DIST_NAME = "VocabApp-%s-windows-x64" % VERSION
@@ -41,6 +41,7 @@ SUMS_PATH = os.path.join(RELEASE_ROOT, "SHA256SUMS-v" + VERSION + ".txt")
 REQUIRED = (
     "VocabApp.exe",
     "ResetRecords.exe",
+    os.path.join("_internal", "fsrs_fit.exe"),
     os.path.join("_internal", "data", "bank.json"),
     os.path.join("_internal", "data", "books.json"),
     os.path.join("_internal", "data", "phrases.json"),
@@ -80,12 +81,13 @@ USAGE = """背单词 V{version}（Windows x64 便携版）
   四选一：答对认识，选错或主动不知道均不认识。
   复习方式由所有词书共用。更改设置后，已有到期时间不变，下次作答按新设置安排。
   FSRS 自适应（默认）根据每个词的作答历史和实际间隔安排复习。
-  FSRS 采用默认权重和 90% 的目标保持率，不自动拟合个人参数。
+  目标保持率为 90%。记录不足时使用默认权重。数据够用后，在本机后台自动优化。
+  后续有新增跨日样本时，完整优化每天最多一次。不会改动已经排好的复习时间。
   简单等级从 10 分钟到 1、3、7、15、30、60、120 天。认识升一级，模糊保级，
   不认识降两级并在 1 分钟后重考。未升级的词选模糊，5 分钟后再考。
   新词第一次答错，1 分钟后到期重考。
 
-从 1.5.0 或 1.5.1 升级
+从 1.5.0 至 1.5.2 升级
   关闭旧版，先备份原有 userdata\\ 文件夹，再复制到解压后新程序的同级目录。
   可沿用已有词书、学习记录和复习计划。
 
@@ -113,6 +115,7 @@ NOTICE = """第三方组件与许可提醒（请务必阅读）
   * PyQt5 5.15.11           GNU GPL v3（或 Riverbank 商业许可）
   * Qt 5.15.2               GNU LGPL v3 / GPL v3（随 PyQt5 分发）
   * PyInstaller 6.16.0      GPL v2 + bootloader 例外条款
+  * fsrs-rs 6.6.2          BSD-3-Clause (Open Spaced Repetition)
   * py-fsrs 6.3.0           MIT License (Open Spaced Repetition)
 
 因为 PyQt5 采用 GPL v3，本程序若对外**公开发布**（不再只是自己在本机使用），
@@ -162,6 +165,8 @@ def check_environment():
     print("构建环境：Python %s / PyQt5 %s / Qt %s / PyInstaller %s"
           % (sys.version.split()[0], PYQT_VERSION_STR, QT_VERSION_STR,
              __import__("PyInstaller").__version__))
+    if not os.path.isfile(os.path.join(BUILD, "fsrs-fit-target", "release", "fsrs_fit.exe")):
+        fail("请先按 README 构建 fsrs_fit.exe")
     for name in ("bank.json", "books.json", "phrases.json", "phrase_books.json",
                  "level_meanings.json", "book_meanings.json"):
         path = os.path.join(ROOT, "data", name)
@@ -230,7 +235,7 @@ def check_layout(source):
     exe = CArchiveReader(os.path.join(source, "VocabApp.exe"))
     modules = exe.open_embedded_archive("PYZ.pyz").toc
     missing = {"main", "scheduler", "study_queue", "study_plan", "reviews", "fsrs",
-               "linguaclip_book"}.difference(modules)
+               "fsrs_auto", "fsrs_optimizer", "fsrs_history", "linguaclip_book"}.difference(modules)
     if missing:
         fail("程序缺少运行模块：" + ", ".join(sorted(missing)))
     problems = []
@@ -284,6 +289,8 @@ def stage_release():
         stream.write(USAGE.format(version=VERSION))
     with open(os.path.join(target, "第三方组件与许可.txt"), "w", encoding="utf-8", newline="\r\n") as stream:
         stream.write(NOTICE.format(python_version=sys.version.split()[0]))
+        with open(os.path.join(ROOT, "tools", "fsrs_fit", "THIRD_PARTY.txt"), encoding="utf-8") as license_file:
+            stream.write("\nFSRS 优化器及依赖许可：\n" + license_file.read())
         from importlib.metadata import distribution
         fsrs_dist = distribution("fsrs")
         for file in fsrs_dist.files:
